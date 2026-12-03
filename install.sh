@@ -41,14 +41,18 @@ read_setting() {
 
 make_password_hash() {
   local password confirm
+  if [[ ! -r /dev/tty ]]; then
+    echo "An interactive terminal is required to set the admin password." >&2
+    return 1
+  fi
   while true; do
-    read -r -s -p "Admin password (at least 14 characters): " password
+    read -r -s -p "Admin password (at least 14 characters): " password </dev/tty
     echo
     if [[ ${#password} -lt 14 ]]; then
       echo "Use a password with at least 14 characters." >&2
       continue
     fi
-    read -r -s -p "Confirm password: " confirm
+    read -r -s -p "Confirm password: " confirm </dev/tty
     echo
     if [[ "$password" != "$confirm" ]]; then
       echo "Passwords do not match." >&2

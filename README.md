@@ -28,6 +28,28 @@ admin.example.com {
 
 Then open `https://admin.example.com`. For a private LAN-only setup, use a private DNS name and restrict the proxy with a firewall. Do not configure the app or proxy for unauthenticated access.
 
+### Quick test over SSH
+
+For a first test without setting up a domain or exposing a port, temporarily disable the Secure cookie flag on the server:
+
+```bash
+sudo sed -i 's/^GSA_COOKIE_SECURE=1$/GSA_COOKIE_SECURE=0/' /etc/gabo-server-admin.env
+sudo systemctl restart gabo-server-admin
+```
+
+From your computer, open an SSH tunnel and keep it running:
+
+```bash
+ssh -L 28100:127.0.0.1:28100 YOUR_USER@YOUR_SERVER
+```
+
+Open `http://127.0.0.1:28100` in your browser and sign in with the installer password. The connection is carried inside SSH. After testing, restore the Secure cookie setting:
+
+```bash
+sudo sed -i 's/^GSA_COOKIE_SECURE=0$/GSA_COOKIE_SECURE=1/' /etc/gabo-server-admin.env
+sudo systemctl restart gabo-server-admin
+```
+
 To select another listen address or port on first install:
 
 ```bash
