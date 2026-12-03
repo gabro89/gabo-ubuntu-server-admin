@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <title>Gabo Ubuntu Server Admin</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <div>
+        <p class="eyebrow">SERVER CONTROL</p>
+        <h1>Gabo <span>Ubuntu</span> Admin</h1>
+      </div>
+      <button id="logout" class="button secondary hidden" type="button">Sign out</button>
+    </header>
+
+    <section id="login-view" class="card login-card">
+      <h2>Sign in</h2>
+      <p class="muted">Use your server admin password to continue.</p>
+      <form id="login-form">
+        <label for="password">Password</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" required autofocus>
+        <button class="button primary full" type="submit">Continue</button>
+      </form>
+      <p id="login-error" class="message error hidden" role="alert"></p>
+    </section>
+
+    <div id="dashboard" class="hidden">
+      <section class="welcome">
+        <div>
+          <p class="eyebrow">CONNECTED HOST</p>
+          <h2 id="host-name">Ubuntu server</h2>
+          <p id="system-notice" class="muted">Loading system status…</p>
+        </div>
+        <button id="reboot" class="button danger" type="button">Restart server</button>
+      </section>
+
+      <section class="card">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">SYSTEMD</p>
+            <h2>Services</h2>
+            <p class="muted">Services marked “Enabled” are configured to start at boot.</p>
+          </div>
+          <button id="refresh-services" class="button secondary" type="button">Refresh</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Service</th><th>Boot</th><th>Status</th><th>Actions</th></tr></thead>
+            <tbody id="services"><tr><td colspan="4" class="muted">Loading services…</td></tr></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="grid">
+        <article class="card">
+          <p class="eyebrow">UBUNTU PACKAGES</p>
+          <h2>System updates</h2>
+          <p id="package-status" class="muted">Check Ubuntu repositories for available updates.</p>
+          <div class="actions">
+            <button id="check-updates" class="button secondary" type="button">Check for updates</button>
+            <button id="upgrade" class="button primary" type="button" disabled>Install updates</button>
+          </div>
+        </article>
+        <article class="card">
+          <p class="eyebrow">GABO SERVER ADMIN</p>
+          <h2>Application update</h2>
+          <p id="app-status" class="muted">Check GitHub for a newer application version.</p>
+          <div class="actions">
+            <button id="check-app" class="button secondary" type="button">Check version</button>
+            <button id="update-app" class="button primary" type="button" disabled>Update app</button>
+          </div>
+        </article>
+      </section>
+
+      <section id="job-card" class="card hidden" aria-live="polite">
+        <div class="section-heading">
+          <div><p class="eyebrow">ADMIN TASK</p><h2 id="job-title">Working…</h2></div>
+          <span id="job-badge" class="badge">Running</span>
+        </div>
+        <pre id="job-output" class="output"></pre>
+      </section>
+      <p id="notice" class="message hidden" role="status"></p>
+    </div>
+    <footer><span id="version"></span><span>Use only on a trusted network or behind HTTPS.</span></footer>
+  </main>
+  <script src="/app.js" defer></script>
+</body>
+</html>
