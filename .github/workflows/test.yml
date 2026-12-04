@@ -146,6 +146,37 @@ jobs:
           curl -fsS "${H[@]}" -d '{"package":"hello"}' "$BASE/api/remove"
           wait_job; grep -q '"succeeded"' job.json
           ! dpkg -s hello 2>/dev/null | grep -q '^Status: install ok installed'
+      - name: Timers
+        run: |
+          CSRF="$(curl -fsS -b jar "$BASE/api/status" | python3 -c 'import json,sys; print(json.load(sys.stdin)["csrf"])')"
+          H=(-b jar -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF")
+          wait_job() { for i in $(seq 1 240); do curl -fsS -b jar "$BASE/api/job" | grep -q '"status": "running"' || break; sleep 0.5; done; curl -fsS -b jar "$BASE/api/job" | tee job.json; echo; }
+          curl -fsS -b jar "$BASE/api/timers" > timers.json
+          python3 - <<'PY'
+          import json
+          timers = {t["unit"]: t for t in json.load(open("timers.json"))}
+          print(sorted(timers))
+          own = timers["gabo-server-admin-autoupdate.timer"]
+          assert own["protected"] and own["group"] == "installed", own
+          system = [t for t in timers.values() if t["group"] == "system" and t["enabled"] and t["fileState"] == "enabled" and t["next"]]
+          assert system, timers
+          pick = next((t for t in system if t["unit"] in ("fstrim.timer", "logrotate.timer", "man-db.timer")), system[0])
+          print(pick)
+          open("pick.txt", "w").write(pick["unit"] + " " + pick["activates"])
+          PY
+          read -r TIMER SERVICE < pick.txt
+          curl -fsS "${H[@]}" -d "{\"action\":\"disable\",\"unit\":\"$TIMER\"}" "$BASE/api/timer"
+          wait_job; grep -q '"succeeded"' job.json
+          test "$(systemctl is-enabled "$TIMER")" = disabled
+          curl -fsS "${H[@]}" -d "{\"action\":\"enable\",\"unit\":\"$TIMER\"}" "$BASE/api/timer"
+          wait_job; grep -q '"succeeded"' job.json
+          test "$(systemctl is-enabled "$TIMER")" = enabled
+          curl -fsS "${H[@]}" -d "{\"action\":\"start\",\"unit\":\"$SERVICE\"}" "$BASE/api/service"
+          wait_job; grep -q '"succeeded"' job.json
+          curl -fsS -b jar "$BASE/api/timers" | python3 -c "import json,sys; t = {x['unit']: x for x in json.load(sys.stdin)}['$TIMER']; print(t); assert t['result'] == 'success', t"
+          curl -fsS "${H[@]}" -d '{"action":"disable","unit":"gabo-server-admin-autoupdate.timer"}' "$BASE/api/timer"
+          wait_job; grep -q '"failed"' job.json; grep -q 'protected' job.json
+          curl -sS -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d '{}' "$BASE/api/shutdown" | grep -q 401
       - name: Recommended programs
         run: |
           CSRF="$(curl -fsS -b jar "$BASE/api/status" | python3 -c 'import json,sys; print(json.load(sys.stdin)["csrf"])')"

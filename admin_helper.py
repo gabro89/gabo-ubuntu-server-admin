@@ -11,6 +11,11 @@ APP_UNIT = "gabo-server-admin.service"
 LOG_LINES = 200
 SERVICE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.@:-]{0,254}\.service$")
 CONTAINER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,254}$")
+TIMER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.@:-]{0,254}\.timer$")
+APP_TIMER_PREFIX = "gabo-server-admin"
+TIMER_PROPERTIES = ("Id", "Description", "ActiveState", "UnitFileState", "NextElapseUSecRealtime", "LastTriggerUSec",
+                    "Unit", "TimersCalendar", "TimersMonotonic")
+TIMER_SERVICE_PROPERTIES = ("Id", "ActiveState", "Result", "ExecMainStatus")
 DOCKER_PATHS = ("/usr/bin/docker", "/usr/local/bin/docker", "/snap/bin/docker")
 CONTAINER_ACTIONS = ("start", "stop", "restart", "update", "remove")
 PACKAGE_RE = re.compile(r"^[a-z0-9][a-z0-9+.-]{0,127}$")
@@ -88,6 +93,102 @@ def service_logs(unit):
         ["/usr/bin/journalctl", "-u", known_service(unit), "-n", str(LOG_LINES), "--no-pager", "-o", "short-iso", "--no-hostname"],
         timeout=60,
     ).stdout[-80000:]
+
+
+# ------------------------------------------------------------------ systemd timers
+def parse_show(text):
+    """Blocks of `systemctl show` output: [{key: value}]; repeated keys (timer lists) are joined by newlines."""
+    blocks, current = [], {}
+    for line in text.split("\n"):
+        if not line.strip():
+            if current:
+                blocks.append(current)
+            current = {}
+            continue
+        key, _, value = line.partition("=")
+        current[key] = current[key] + "\n" + value if key in current else value
+    if current:
+        blocks.append(current)
+    return blocks
+
+
+def show_timestamp(value):
+    """Seconds since 1970 from `systemctl show --timestamp=unix` ("@1764806400") or the default
+    "Thu 2026-12-04 06:00:00 CET" format of older systemd; None when there is none."""
+    value = (value or "").strip()
+    match = re.match(r"^@(\d+)", value)
+    if match:
+        return int(match.group(1)) or None
+    match = re.match(r"^\w{3} (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)", value)
+    if match:
+        import time
+        return int(time.mktime(time.strptime(match.group(1), "%Y-%m-%d %H:%M:%S")))
+    return None
+
+
+def timer_schedule(calendar, monotonic):
+    """The OnCalendar= expressions and the On…Sec= delays of a timer."""
+    schedule = [value.strip() for value in re.findall(r"OnCalendar=([^;]+);", calendar or "")]
+    schedule += ["{}={}".format(key, value.strip()) for key, value in re.findall(r"(On\w+Sec)=([^;]+);", monotonic or "")]
+    return schedule
+
+
+def systemctl_show(units, properties):
+    if not units:
+        return []
+    command = ["/usr/bin/systemctl", "show", "--no-pager", "--property=" + ",".join(properties)]
+    try:
+        output = run(command + ["--timestamp=unix", *units], timeout=60).stdout
+    except RuntimeError:   # systemd older than 248 has no --timestamp
+        output = run(command + list(units), timeout=60).stdout
+    return parse_show(output)
+
+
+def timer_inventory():
+    names = set()
+    files = run(["/usr/bin/systemctl", "list-unit-files", "--type=timer", "--no-pager", "--no-legend"]).stdout
+    for line in files.splitlines():
+        fields = line.split()
+        if fields and fields[0].endswith(".timer") and "@." not in fields[0]:
+            names.add(fields[0])
+    loaded = run(["/usr/bin/systemctl", "list-units", "--type=timer", "--all", "--plain", "--no-pager", "--no-legend"]).stdout
+    for line in loaded.splitlines():
+        fields = line.lstrip("●*× ").split()
+        if fields and fields[0].endswith(".timer"):
+            names.add(fields[0])
+    timers = systemctl_show(sorted(names), TIMER_PROPERTIES)
+    services = {item.get("Id", ""): item for item in systemctl_show(
+        sorted({item.get("Unit", "") for item in timers if item.get("Unit")}), TIMER_SERVICE_PROPERTIES)}
+    result = []
+    for item in timers:
+        unit = item.get("Id", "")
+        if not unit.endswith(".timer"):
+            continue
+        service = services.get(item.get("Unit", ""), {})
+        result.append({
+            "unit": unit,
+            "description": item.get("Description", ""),
+            "active": item.get("ActiveState", ""),
+            "enabled": item.get("UnitFileState", "") in ("enabled", "enabled-runtime", "static", "linked"),
+            "fileState": item.get("UnitFileState", ""),
+            "next": show_timestamp(item.get("NextElapseUSecRealtime")),
+            "last": show_timestamp(item.get("LastTriggerUSec")),
+            "activates": item.get("Unit", ""),
+            "schedule": timer_schedule(item.get("TimersCalendar"), item.get("TimersMonotonic")),
+            "result": service.get("Result", ""),
+            "serviceState": service.get("ActiveState", ""),
+            "exitStatus": service.get("ExecMainStatus", ""),
+            "protected": unit.startswith(APP_TIMER_PREFIX),
+        })
+    return sorted(result, key=lambda entry: entry["unit"])
+
+
+def checked_timer(unit):
+    if not TIMER_RE.fullmatch(unit) or unit.startswith(APP_TIMER_PREFIX):
+        raise ValueError("Invalid or protected timer.")
+    if unit not in {item["unit"] for item in timer_inventory()}:
+        raise ValueError("Unknown timer.")
+    return unit
 
 
 # ------------------------------------------------------------------ single packages
@@ -847,6 +948,14 @@ def dispatch(args):
         return service_logs(args[1])
     if args == ["reboot"]:
         return run(["/usr/bin/systemctl", "reboot"], timeout=30).stdout
+    if args == ["shutdown"]:
+        return run(["/usr/bin/systemctl", "poweroff"], timeout=30).stdout
+    if args == ["timers"]:
+        return timer_inventory()
+    if len(args) == 3 and args[0] == "timer":
+        if args[1] not in ("enable", "disable"):
+            raise ValueError("Unsupported timer action.")
+        return run(["/usr/bin/systemctl", args[1], "--now", checked_timer(args[2])], timeout=2 * 60).stdout
     if len(args) == 3 and args[0] == "service":
         action, unit = args[1], checked_service(args[2])
         if action not in ("start", "stop", "restart", "enable", "disable"):

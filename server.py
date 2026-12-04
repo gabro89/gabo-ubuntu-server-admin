@@ -31,6 +31,7 @@ HELPER = os.environ.get("GSA_HELPER_PATH", "/usr/local/libexec/gabo-server-admin
 CONTAINER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,254}$")
 PACKAGE_RE = re.compile(r"^[a-z0-9][a-z0-9+.-]{0,127}$")
 APP_ID_RE = re.compile(r"^[a-z0-9-]{1,40}$")
+TIMER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.@:-]{0,254}\.timer$")
 CONTAINER_ACTIONS = {"start", "stop", "restart", "update", "remove"}
 COOKIE_SECURE = os.environ.get("GSA_COOKIE_SECURE", "1") != "0"
 LANG = os.environ.get("GSA_LANG", "en") if os.environ.get("GSA_LANG") in ("en", "hu") else "en"
@@ -425,6 +426,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.send_json(200, {"name": name, "log": helper_text(helper_call("container-logs", name, timeout=90))})
             except (RuntimeError, OSError, subprocess.TimeoutExpired) as exc:
                 raise ApiError(502, "helper_failed", str(exc))
+        if path == "/api/timers":
+            try:
+                timers = json.loads(helper_call("timers", timeout=90))
+            except (RuntimeError, OSError, subprocess.TimeoutExpired, json.JSONDecodeError) as exc:
+                raise ApiError(502, "helper_failed", str(exc))
+            try:
+                packages.enrich(timers)   # installed or base system, like the services
+            except Exception as exc:  # noqa: BLE001 – the list must still load
+                print("Package details unavailable: {!r}".format(exc), file=sys.stderr, flush=True)
+            return self.send_json(200, timers)
         if path == "/api/apps":
             try:
                 return self.send_json(200, json.loads(helper_call("apps", timeout=90)))
@@ -497,7 +508,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 SESSIONS.pop(current[0], None)
                 sessions_save()
             return self.send_json(200, {"ok": True}, {"Set-Cookie": self._cookie("", 0)})
-        if path in ("/api/reboot", "/api/upgrade", "/api/check-updates"):
+        if path in ("/api/reboot", "/api/shutdown", "/api/upgrade", "/api/check-updates"):
             return self.send_json(202, create_job(path.rsplit("/", 1)[1]))
         if path == "/api/service":
             action = str(data.get("action", ""))
@@ -515,6 +526,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if not CONTAINER_RE.fullmatch(name):
                 raise ApiError(400, "invalid_container", "Invalid container name.")
             return self.send_json(202, create_job("container", (action, name)))
+        if path == "/api/timer":
+            action = str(data.get("action", ""))
+            unit = str(data.get("unit", ""))
+            if action not in ("enable", "disable"):
+                raise ApiError(400, "unsupported_action", "Unsupported timer action.")
+            if not TIMER_RE.fullmatch(unit):
+                raise ApiError(400, "invalid_unit", "Invalid timer.")
+            return self.send_json(202, create_job("timer", (action, unit)))
         if path == "/api/app":
             action = str(data.get("action", ""))
             app_id = str(data.get("id", ""))

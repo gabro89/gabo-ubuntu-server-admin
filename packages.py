@@ -135,7 +135,7 @@ def describe(fields):
 
 
 def unit_owners(info_dir=DPKG_INFO):
-    """{unit file name: package} from dpkg's file lists."""
+    """{unit file name: package} from dpkg's file lists (services and timers)."""
     owners = {}
     try:
         entries = list(os.scandir(str(info_dir)))
@@ -149,7 +149,7 @@ def unit_owners(info_dir=DPKG_INFO):
             with open(entry.path, encoding="utf-8", errors="replace") as handle:
                 for line in handle:
                     line = line.rstrip("\n")
-                    if line.endswith(".service") and "/systemd/system/" in line:
+                    if line.endswith((".service", ".timer")) and "/systemd/system/" in line:
                         owners.setdefault(line.rsplit("/", 1)[1], package)
         except OSError:
             continue

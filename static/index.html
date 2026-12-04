@@ -49,7 +49,10 @@
           <h2 id="host-name">Ubuntu server</h2>
           <p id="system-notice" class="muted" data-i18n="loading_status">Loading system status…</p>
         </div>
-        <button id="reboot" class="button danger" type="button" data-i18n="reboot_btn">Restart server</button>
+        <div class="power-actions">
+          <button id="reboot" class="button danger" type="button" data-i18n="reboot_btn">Restart server</button>
+          <button id="shutdown" class="button danger-outline" type="button" data-i18n="shutdown_btn">Shut down</button>
+        </div>
       </section>
 
       <section class="card" id="system-card">
@@ -79,6 +82,18 @@
           <div id="svc-filters" class="chips" role="group"></div>
         </div>
         <div id="services"><p class="muted" data-i18n="loading_services">Loading services…</p></div>
+      </section>
+
+      <section class="card">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow" data-i18n="tm_eyebrow">SCHEDULED TASKS</p>
+            <h2 data-i18n="tm_title">Timers</h2>
+            <p class="muted" data-i18n="tm_hint">Tasks systemd runs on a schedule, like backups and cleanups.</p>
+          </div>
+          <button id="refresh-timers" class="button secondary" type="button" data-i18n="refresh">Refresh</button>
+        </div>
+        <div id="timers"><p class="muted" data-i18n="tm_loading">Loading timers…</p></div>
       </section>
 
       <dialog id="log-dialog" class="log-dialog">

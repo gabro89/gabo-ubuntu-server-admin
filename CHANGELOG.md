@@ -4,6 +4,12 @@
 
 ## Unreleased
 
+- **Timers** card: the scheduled tasks of systemd (backups, cleanups, certificate renewals…) with their schedule,
+  next run, last run and whether it succeeded; failed ones are red and listed first. **Run now**, enable or
+  disable, and the log of the task. The base system's timers are hidden like its services, behind the same switch.
+  The app's own update timer is managed with `gabo-server-admin config`, so it cannot be changed here.
+- **Shut down** button next to "Restart server", with a confirmation.
+
 ## 0.7.0 – 2026-12-04
 
 - New **Recommended programs** page (menu at the top): eight popular home-server programs, installed with one
