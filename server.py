@@ -30,6 +30,7 @@ PASSWORD_HASH = os.environ.get("GSA_PASSWORD_HASH", "")
 HELPER = os.environ.get("GSA_HELPER_PATH", "/usr/local/libexec/gabo-server-admin-helper")
 CONTAINER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,254}$")
 PACKAGE_RE = re.compile(r"^[a-z0-9][a-z0-9+.-]{0,127}$")
+APP_ID_RE = re.compile(r"^[a-z0-9-]{1,40}$")
 CONTAINER_ACTIONS = {"start", "stop", "restart", "update", "remove"}
 COOKIE_SECURE = os.environ.get("GSA_COOKIE_SECURE", "1") != "0"
 LANG = os.environ.get("GSA_LANG", "en") if os.environ.get("GSA_LANG") in ("en", "hu") else "en"
@@ -47,6 +48,7 @@ STATIC_FILES = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/i18n.js": ("i18n.js", "text/javascript; charset=utf-8"),
+    "/catalog.js": ("catalog.js", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
     "/favicon.svg": ("favicon.svg", "image/svg+xml"),
 }
@@ -117,9 +119,10 @@ def sessions_save():
         pass
 
 
-def helper_call(*args, timeout=45):
+def helper_call(*args, timeout=45, stdin=""):
     result = subprocess.run(
         ["sudo", "-n", HELPER, *args],
+        input=stdin,   # always a pipe, so the helper never waits for a terminal
         capture_output=True,
         text=True,
         timeout=timeout,
@@ -158,7 +161,7 @@ def container_web_schemes(answer):
     return answer
 
 
-def create_job(action, args=()):
+def create_job(action, args=(), stdin=""):
     global JOB
     with JOB_LOCK:
         if JOB and JOB["status"] == "running":
@@ -177,7 +180,7 @@ def create_job(action, args=()):
     def run():
         timeout = 2 * 60 * 60 if action in ("upgrade", "package-upgrade") else 45 * 60
         try:
-            output = helper_text(helper_call(action, *args, timeout=timeout))
+            output = helper_text(helper_call(action, *args, timeout=timeout, stdin=stdin))
             status = "succeeded"
         except (RuntimeError, OSError, subprocess.TimeoutExpired) as exc:
             output = str(exc)
@@ -422,6 +425,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.send_json(200, {"name": name, "log": helper_text(helper_call("container-logs", name, timeout=90))})
             except (RuntimeError, OSError, subprocess.TimeoutExpired) as exc:
                 raise ApiError(502, "helper_failed", str(exc))
+        if path == "/api/apps":
+            try:
+                return self.send_json(200, json.loads(helper_call("apps", timeout=90)))
+            except (RuntimeError, OSError, subprocess.TimeoutExpired, json.JSONDecodeError) as exc:
+                raise ApiError(502, "helper_failed", str(exc))
         if path == "/api/remove-preview":
             package = self.package_name((query.get("package") or [""])[0])
             try:
@@ -507,6 +515,25 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if not CONTAINER_RE.fullmatch(name):
                 raise ApiError(400, "invalid_container", "Invalid container name.")
             return self.send_json(202, create_job("container", (action, name)))
+        if path == "/api/app":
+            action = str(data.get("action", ""))
+            app_id = str(data.get("id", ""))
+            if action not in ("install", "remove"):
+                raise ApiError(400, "unsupported_action", "Unsupported action.")
+            if not APP_ID_RE.fullmatch(app_id):
+                raise ApiError(400, "invalid_app", "Unknown program.")
+            options = {}
+            if action == "install" and "password" in data:
+                password = str(data.get("password", ""))
+                if len(password) < 8:
+                    raise ApiError(400, "share_password_short", "The share password must be at least 8 characters.")
+                options["password"] = password
+            return self.send_json(202, create_job("app-" + action, (app_id,), stdin=json.dumps(options)))
+        if path == "/api/tailscale-login":
+            try:
+                return self.send_json(200, json.loads(helper_call("tailscale-login", timeout=60)))
+            except (RuntimeError, OSError, subprocess.TimeoutExpired, json.JSONDecodeError) as exc:
+                raise ApiError(502, "helper_failed", str(exc))
         if path in ("/api/package-upgrade", "/api/remove"):
             package = self.package_name(str(data.get("package", "")))
             return self.send_json(202, create_job(path.rsplit("/", 1)[1], (package,)))

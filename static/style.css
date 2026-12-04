@@ -228,3 +228,36 @@ tr.failed td:first-child { box-shadow: inset 3px 0 0 var(--red); }
 }
 .log-output.no-source .log-entry { grid-template-columns: 9.5em minmax(0, 1fr); }
 .log-output.no-source .log-source { display: none; }
+
+/* menu */
+.tabs { display: flex; gap: 6px; margin: -12px 0 18px; border-bottom: 1px solid var(--line); }
+.tab { margin-bottom: -1px; padding: 10px 16px; border-bottom: 2px solid transparent; color: var(--muted); font-weight: 650; text-decoration: none; }
+.tab:hover { color: var(--text); }
+.tab.active { border-bottom-color: var(--blue); color: var(--text); }
+
+/* recommended programs */
+.app-section .subheading { margin-top: 22px; }
+.app-section:first-child .subheading { margin-top: 6px; }
+.app-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 14px; }
+.app-card { display: flex; flex-direction: column; gap: 8px; padding: 16px 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel-soft); }
+.app-card.installed { border-color: #2c6b56; }
+.app-head { display: flex; align-items: center; gap: 12px; }
+.app-icon { display: grid; place-items: center; flex: none; width: 44px; height: 44px; border-radius: 10px; background: #0d1420; font-size: 1.5rem; }
+.app-head h4 { margin: 0 0 4px; font-size: 1.05rem; }
+.app-badges { display: flex; flex-wrap: wrap; gap: 6px; }
+.app-card p { margin: 0; }
+.app-summary { font-weight: 600; }
+.app-details { color: #c0cde0; font-size: .88rem; }
+.app-note { padding: 8px 10px; border-radius: 8px; background: rgba(112, 167, 255, .08); color: #b9cdf0; font-size: .82rem; }
+.app-card .facts { margin-top: 2px; }
+.app-card .facts code { font-size: .8rem; }
+.app-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: auto; padding-top: 6px; }
+.app-actions a.button { text-decoration: none; }
+.app-site { margin-left: auto; color: var(--muted); font-size: .82rem; }
+.app-site:hover { color: var(--blue); }
+.confirm-dialog label { margin-top: 12px; }
+.small-note { margin: 8px 0 0; font-size: .82rem; }
+#confirm-body .button { display: inline-flex; margin: 4px 0 8px; text-decoration: none; }
+@media (max-width: 760px) {
+  .app-grid { grid-template-columns: 1fr; }
+}

@@ -4,6 +4,17 @@
 
 ## Unreleased
 
+- New **Recommended programs** page (menu at the top): eight popular home-server programs, installed with one
+  click, grouped as media (Jellyfin), files (Samba share, Syncthing), network and remote access (Tailscale,
+  AdGuard Home), monitoring and security (Uptime Kuma, Vaultwarden, Fail2ban). Each card says what the program is
+  good for, whether it is installed and running, and opens its web page.
+  - Ubuntu packages where that is simple (Samba, Fail2ban; Tailscale from Tailscale's own repository), Docker
+    containers for the rest, with their settings and data in `/srv/gabo-apps/<program>`. Docker and Compose are
+    installed first when needed.
+  - Samba asks for a password and shares `/srv/share` as `\\server\share` for the server's user; its ports are
+    opened for the home network when ufw or firewalld is on. Tailscale gets a sign-in button.
+  - Uninstalling keeps the settings and the data, so a reinstall continues where it left off.
+
 - Installed programs are listed by category (media, files and sharing, network, web servers, security…).
   The services of the Ubuntu base system are hidden; a switch under the list shows them. A failed one still
   shows up in the warning, and "Show them" brings it into view.

@@ -411,6 +411,399 @@ def container_logs(name):
     return result.stdout[-80000:]
 
 
+# ------------------------------------------------------------------ recommended programs
+# What each program of the catalog is and how it is installed. The web page only sends an id; everything that runs
+# as root comes from here. Docker programs get a folder under APPS_DIR with their compose.yaml and their data.
+APPS_DIR = "/srv/gabo-apps"
+APP_ID_RE = re.compile(r"^[a-z0-9-]{1,40}$")
+LAN_NETS = ("192.168.0.0/16", "10.0.0.0/8", "172.16.0.0/12")
+MEDIA_DIR = "/srv/media"
+SHARE_DIR = "/srv/share"
+SAMBA_MARK_BEGIN = "# BEGIN gabo-server-admin share"
+SAMBA_MARK_END = "# END gabo-server-admin share"
+RESOLVED_DROPIN = "/etc/systemd/resolved.conf.d/gabo-adguardhome.conf"
+TAILSCALE_KEYRING = "/usr/share/keyrings/tailscale-archive-keyring.gpg"
+TAILSCALE_LIST = "/etc/apt/sources.list.d/tailscale.list"
+
+APPS = {
+    "jellyfin": {
+        "kind": "docker", "container": "jellyfin", "dirs": ["config", "cache"], "media": True,
+        "compose": """services:
+  jellyfin:
+    image: jellyfin/jellyfin:latest
+    container_name: jellyfin
+    restart: unless-stopped
+    ports:
+      - "8096:8096"
+    volumes:
+      - ./config:/config
+      - ./cache:/cache
+      - {media}:/media
+""",
+    },
+    "syncthing": {
+        "kind": "docker", "container": "syncthing", "dirs": ["data"], "owned": True,
+        "compose": """services:
+  syncthing:
+    image: syncthing/syncthing:latest
+    container_name: syncthing
+    hostname: {hostname}
+    restart: unless-stopped
+    environment:
+      - PUID={uid}
+      - PGID={gid}
+    ports:
+      - "8384:8384"
+      - "22000:22000/tcp"
+      - "22000:22000/udp"
+      - "21027:21027/udp"
+    volumes:
+      - ./data:/var/syncthing
+""",
+    },
+    "uptime-kuma": {
+        "kind": "docker", "container": "uptime-kuma", "dirs": ["data"],
+        "compose": """services:
+  uptime-kuma:
+    image: louislam/uptime-kuma:1
+    container_name: uptime-kuma
+    restart: unless-stopped
+    ports:
+      - "3001:3001"
+    volumes:
+      - ./data:/app/data
+""",
+    },
+    "vaultwarden": {
+        "kind": "docker", "container": "vaultwarden", "dirs": ["data"],
+        "compose": """services:
+  vaultwarden:
+    image: vaultwarden/server:latest
+    container_name: vaultwarden
+    restart: unless-stopped
+    ports:
+      - "8222:80"
+    volumes:
+      - ./data:/data
+""",
+    },
+    "adguardhome": {
+        "kind": "docker", "container": "adguardhome", "dirs": ["work", "conf"], "dns": True,
+        "compose": """services:
+  adguardhome:
+    image: adguard/adguardhome:latest
+    container_name: adguardhome
+    restart: unless-stopped
+    network_mode: host
+    volumes:
+      - ./work:/opt/adguardhome/work
+      - ./conf:/opt/adguardhome/conf
+""",
+    },
+    "samba": {"kind": "apt", "packages": ["samba"], "service": "smbd.service", "password": True,
+              "lan_ports": [("139", "tcp"), ("445", "tcp"), ("137", "udp"), ("138", "udp")]},
+    "fail2ban": {"kind": "apt", "packages": ["fail2ban"], "service": "fail2ban.service"},
+    "tailscale": {"kind": "apt", "packages": ["tailscale"], "service": "tailscaled.service", "repo": "tailscale"},
+}
+
+
+def app_definition(app_id):
+    if not APP_ID_RE.fullmatch(app_id) or app_id not in APPS:
+        raise ValueError("Unknown program.")
+    return APPS[app_id]
+
+
+def main_user():
+    """The server's first regular user (the one the installer was likely run by)."""
+    import pwd
+    users = sorted(
+        (entry for entry in pwd.getpwall()
+         if 1000 <= entry.pw_uid < 60000 and not entry.pw_shell.endswith(("nologin", "false"))),
+        key=lambda entry: entry.pw_uid,
+    )
+    if not users:
+        raise ValueError("No regular user account was found on the server.")
+    return users[0]
+
+
+def package_installed(name):
+    result = subprocess.run(["/usr/bin/dpkg-query", "-W", "-f", "${Status}", name],
+                            capture_output=True, text=True, timeout=30, check=False)
+    return result.returncode == 0 and result.stdout.endswith(" installed")
+
+
+def unit_active(unit):
+    return subprocess.run(["/usr/bin/systemctl", "is-active", "--quiet", unit], timeout=30, check=False).returncode == 0
+
+
+def apt_install(packages, log):
+    log.append("$ apt-get install " + " ".join(packages))
+    output = run(["/usr/bin/apt-get", "-o", "Dpkg::Options::=--force-confold", "install", "-y", *packages], timeout=60 * 60)
+    log.append(output.stdout[-4000:])
+
+
+def ensure_docker(log):
+    """Docker and Compose from the Ubuntu repositories, unless they are already there (from any source)."""
+    docker = docker_binary()
+    if docker and compose_command(docker):
+        return docker
+    run(["/usr/bin/apt-get", "update"], timeout=30 * 60)
+    if not docker:
+        apt_install(["docker.io"], log)
+    docker = docker_binary()
+    if not docker:
+        raise RuntimeError("Docker could not be installed.")
+    if not compose_command(docker):
+        try:
+            apt_install(["docker-compose-v2"], log)
+        except RuntimeError:
+            apt_install(["docker-compose"], log)
+    run(["/usr/bin/systemctl", "enable", "--now", "docker.service"], timeout=5 * 60)
+    return docker
+
+
+def firewall_lan(app_id, ports, open_them):
+    """Opens (or closes) ports for the home network in ufw or firewalld, when one of them is active."""
+    if not ports:
+        return
+    if os.access("/usr/sbin/ufw", os.X_OK) and "Status: active" in run(["/usr/sbin/ufw", "status"], timeout=30).stdout:
+        for net in LAN_NETS:
+            for port, proto in ports:
+                rule = ["allow", "from", net, "to", "any", "port", port, "proto", proto]
+                if open_them:
+                    run(["/usr/sbin/ufw", *rule, "comment", "gabo-app " + app_id], timeout=30)
+                else:
+                    subprocess.run(["/usr/sbin/ufw", "delete", *rule], capture_output=True, timeout=30, check=False)
+    elif os.access("/usr/bin/firewall-cmd", os.X_OK) and unit_active("firewalld.service"):
+        for net in LAN_NETS:
+            for port, proto in ports:
+                rule = "rule family=ipv4 source address={} port port={} protocol={} accept".format(net, port, proto)
+                flag = "--add-rich-rule=" if open_them else "--remove-rich-rule="
+                subprocess.run(["/usr/bin/firewall-cmd", "--permanent", flag + rule], capture_output=True, timeout=30, check=False)
+        subprocess.run(["/usr/bin/firewall-cmd", "--reload"], capture_output=True, timeout=60, check=False)
+
+
+def write_file(path, text, mode=0o644):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    temporary = path + ".tmp"
+    with open(temporary, "w", encoding="utf-8") as handle:
+        handle.write(text)
+    os.chmod(temporary, mode)
+    os.replace(temporary, path)
+
+
+# ------------------------------------------------------------------ per-program steps
+def samba_setup(password, log):
+    if len(password) < 8:
+        raise ValueError("The share password must be at least 8 characters.")
+    user = main_user()
+    os.makedirs(SHARE_DIR, exist_ok=True)
+    os.chown(SHARE_DIR, user.pw_uid, user.pw_gid)
+    os.chmod(SHARE_DIR, 0o2775)
+    block = "\n".join([
+        SAMBA_MARK_BEGIN,
+        "[share]",
+        "   comment = Gabo home server share",
+        "   path = " + SHARE_DIR,
+        "   read only = no",
+        "   browseable = yes",
+        "   valid users = " + user.pw_name,
+        "   force user = " + user.pw_name,
+        "   create mask = 0664",
+        "   directory mask = 2775",
+        SAMBA_MARK_END,
+    ])
+    with open("/etc/samba/smb.conf", encoding="utf-8") as handle:
+        config = handle.read()
+    if SAMBA_MARK_BEGIN in config:
+        config = config[:config.index(SAMBA_MARK_BEGIN)].rstrip("\n")
+    write_file("/etc/samba/smb.conf", config.rstrip("\n") + "\n\n" + block + "\n")
+    subprocess.run(["/usr/bin/smbpasswd", "-a", "-s", user.pw_name], input=password + "\n" + password + "\n",
+                   capture_output=True, text=True, timeout=60, check=True)
+    run(["/usr/bin/smbpasswd", "-e", user.pw_name], timeout=60)
+    run(["/usr/bin/systemctl", "restart", "smbd.service"], timeout=120)
+    log.append("Share: \\\\{}\\share  (user: {})".format(os.uname().nodename, user.pw_name))
+
+
+def tailscale_repository(log):
+    import urllib.request
+    codename = ""
+    with open("/etc/os-release", encoding="utf-8") as handle:
+        for line in handle:
+            if line.startswith("VERSION_CODENAME="):
+                codename = line.split("=", 1)[1].strip().strip('"')
+    if not re.fullmatch(r"[a-z]+", codename):
+        raise RuntimeError("Unknown Ubuntu release.")
+    base = "https://pkgs.tailscale.com/stable/ubuntu/" + codename
+    with urllib.request.urlopen(base + ".noarmor.gpg", timeout=60) as response:
+        key = response.read(1 << 20)
+    with open(TAILSCALE_KEYRING, "wb") as handle:
+        handle.write(key)
+    os.chmod(TAILSCALE_KEYRING, 0o644)
+    with urllib.request.urlopen(base + ".tailscale-keyring.list", timeout=60) as response:
+        listing = response.read(1 << 16).decode("utf-8")
+    if "pkgs.tailscale.com" not in listing:
+        raise RuntimeError("Unexpected Tailscale repository description.")
+    write_file(TAILSCALE_LIST, listing)
+    log.append("Tailscale repository added: " + base)
+
+
+def dns_stub_listener(enable):
+    """AdGuard Home answers DNS on port 53, where Ubuntu's own resolver listens by default."""
+    if enable:
+        if os.path.exists(RESOLVED_DROPIN):
+            os.remove(RESOLVED_DROPIN)
+        target = "../run/systemd/resolve/stub-resolv.conf"
+    else:
+        write_file(RESOLVED_DROPIN, "[Resolve]\nDNSStubListener=no\n")
+        target = "/run/systemd/resolve/resolv.conf"
+    if os.path.islink("/etc/resolv.conf") or not os.path.exists("/etc/resolv.conf"):
+        if os.path.lexists("/etc/resolv.conf"):
+            os.remove("/etc/resolv.conf")
+        os.symlink(target, "/etc/resolv.conf")
+    run(["/usr/bin/systemctl", "restart", "systemd-resolved.service"], timeout=120)
+
+
+def install_app(app_id, options):
+    app = app_definition(app_id)
+    log = []
+    if app["kind"] == "apt":
+        if app.get("repo") == "tailscale":
+            tailscale_repository(log)
+        run(["/usr/bin/apt-get", "update"], timeout=30 * 60)
+        apt_install(app["packages"], log)
+        if app.get("password"):
+            samba_setup(str(options.get("password", "")), log)
+        firewall_lan(app_id, app.get("lan_ports"), True)
+        return "\n".join(log)[-12000:]
+    docker = ensure_docker(log)
+    folder = os.path.join(APPS_DIR, app_id)
+    os.makedirs(folder, exist_ok=True)
+    os.chmod(APPS_DIR, 0o755)
+    values = {"media": MEDIA_DIR, "hostname": os.uname().nodename, "uid": 0, "gid": 0}
+    if app.get("owned"):
+        user = main_user()
+        values.update(uid=user.pw_uid, gid=user.pw_gid)
+    for name in app.get("dirs", []):
+        path = os.path.join(folder, name)
+        os.makedirs(path, exist_ok=True)
+        if app.get("owned"):
+            os.chown(path, values["uid"], values["gid"])
+    if app.get("media"):
+        os.makedirs(MEDIA_DIR, exist_ok=True)
+    compose_file = os.path.join(folder, "compose.yaml")
+    write_file(compose_file, app["compose"].format(**values))
+    command = compose_command(docker) + ["-p", app_id, "--project-directory", folder, "-f", compose_file]
+    log.append("$ docker compose pull")
+    pulled = run(command + ["pull"], timeout=30 * 60)
+    log.append((pulled.stdout + pulled.stderr)[-3000:])
+    if app.get("dns"):
+        dns_stub_listener(False)
+    log.append("$ docker compose up -d")
+    try:
+        started = run(command + ["up", "-d"], timeout=10 * 60)
+    except RuntimeError:
+        if app.get("dns"):
+            dns_stub_listener(True)
+        raise
+    log.append((started.stdout + started.stderr)[-3000:])
+    log.append("Folder: " + folder)
+    return "\n".join(log)[-12000:]
+
+
+def remove_app(app_id):
+    """Removes the program; its settings and data stay (apt keeps the config files, Docker programs keep their folder)."""
+    app = app_definition(app_id)
+    if app["kind"] == "apt":
+        firewall_lan(app_id, app.get("lan_ports"), False)
+        return run(["/usr/bin/apt-get", "remove", "-y", *app["packages"]], timeout=30 * 60).stdout[-12000:]
+    docker = docker_binary()
+    folder = os.path.join(APPS_DIR, app_id)
+    compose_file = os.path.join(folder, "compose.yaml")
+    output = ""
+    if docker and os.path.isfile(compose_file) and compose_command(docker):
+        result = run(compose_command(docker) + ["-p", app_id, "--project-directory", folder, "-f", compose_file, "down"],
+                     timeout=10 * 60)
+        output = result.stdout + result.stderr
+    elif docker:
+        output = run([docker, "rm", "-f", app["container"]], timeout=5 * 60).stdout
+    if app.get("dns"):
+        dns_stub_listener(True)
+    return (output + "\nThe data stays in " + folder)[-12000:]
+
+
+def apps_status():
+    docker = docker_binary()
+    containers_by_name = {}
+    if docker:
+        try:
+            listing = run([docker, "ps", "-a", "--format", "{{.Names}}\t{{.State}}"], timeout=30).stdout
+            for line in listing.splitlines():
+                name, _, state = line.partition("\t")
+                containers_by_name[name] = state
+        except (RuntimeError, subprocess.TimeoutExpired):
+            pass
+    status = {}
+    for app_id, app in APPS.items():
+        if app["kind"] == "apt":
+            installed = package_installed(app["packages"][0])
+            entry = {"installed": installed, "running": installed and unit_active(app["service"])}
+        else:
+            state = containers_by_name.get(app["container"], "")
+            entry = {"installed": bool(state), "running": state == "running", "folder": os.path.join(APPS_DIR, app_id)}
+        status[app_id] = entry
+    status["docker"] = {"installed": bool(docker)}
+    if status["samba"]["installed"]:
+        try:
+            status["samba"]["share"] = "\\\\{}\\share".format(os.uname().nodename)
+            status["samba"]["user"] = main_user().pw_name
+        except ValueError:
+            pass
+    if status["tailscale"]["installed"]:
+        status["tailscale"].update(tailscale_state())
+    return status
+
+
+def tailscale_state():
+    result = subprocess.run(["/usr/bin/tailscale", "status", "--json"], capture_output=True, text=True, timeout=30, check=False)
+    try:
+        data = json.loads(result.stdout or "{}")
+    except ValueError:
+        return {"state": "unknown"}
+    me = data.get("Self") or {}
+    return {
+        "state": data.get("BackendState", "unknown"),
+        "authUrl": data.get("AuthURL", ""),
+        "ips": me.get("TailscaleIPs") or [],
+        "dnsName": (me.get("DNSName") or "").rstrip("."),
+    }
+
+
+def tailscale_login():
+    """Starts `tailscale up` outside this process and returns the sign-in link Tailscale gives for it."""
+    state = tailscale_state()
+    if state["state"] == "Running":
+        return state
+    subprocess.run(["/usr/bin/systemd-run", "--unit=gabo-tailscale-up", "--collect", "--quiet",
+                    "/usr/bin/tailscale", "up", "--timeout=15m"], capture_output=True, timeout=30, check=False)
+    import time
+    for _ in range(40):
+        state = tailscale_state()
+        if state["authUrl"] or state["state"] == "Running":
+            return state
+        time.sleep(0.5)
+    return state
+
+
+def read_options():
+    """Options sent on standard input as JSON (a password must not be visible in the process list)."""
+    if sys.stdin is None or sys.stdin.isatty():
+        return {}
+    text = sys.stdin.read(1 << 16).strip()
+    value = json.loads(text) if text else {}
+    return value if isinstance(value, dict) else {}
+
+
 def dispatch(args):
     if args == ["services"]:
         return service_inventory()
@@ -435,6 +828,14 @@ def dispatch(args):
         return removal_preview(args[1])
     if len(args) == 2 and args[0] == "remove":
         return remove_package(args[1])
+    if args == ["apps"]:
+        return apps_status()
+    if len(args) == 2 and args[0] == "app-install":
+        return install_app(args[1], read_options())
+    if len(args) == 2 and args[0] == "app-remove":
+        return remove_app(args[1])
+    if args == ["tailscale-login"]:
+        return tailscale_login()
     if args == ["check-updates"]:
         return check_package_updates()
     if args == ["upgrade"]:

@@ -146,6 +146,39 @@ jobs:
           curl -fsS "${H[@]}" -d '{"package":"hello"}' "$BASE/api/remove"
           wait_job; grep -q '"succeeded"' job.json
           ! dpkg -s hello 2>/dev/null | grep -q '^Status: install ok installed'
+      - name: Recommended programs
+        run: |
+          CSRF="$(curl -fsS -b jar "$BASE/api/status" | python3 -c 'import json,sys; print(json.load(sys.stdin)["csrf"])')"
+          H=(-b jar -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF")
+          wait_job() { for i in $(seq 1 1200); do curl -fsS -b jar "$BASE/api/job" | grep -q '"status": "running"' || break; sleep 0.5; done; curl -fsS -b jar "$BASE/api/job" | tee job.json; echo; }
+          app() { curl -fsS "${H[@]}" -d "$1" "$BASE/api/app" >/dev/null; wait_job; grep -q '"succeeded"' job.json; }
+          status() { curl -fsS -b jar "$BASE/api/apps" | python3 -c "import json,sys; s = json.load(sys.stdin); print(s['$1']); assert $2, s['$1']"; }
+          status jellyfin 'not s["jellyfin"]["installed"]'
+          curl -sS -o /dev/null -w '%{http_code}' "${H[@]}" -d '{"action":"install","id":"nope-x"}' "$BASE/api/app" | grep -q 202
+          wait_job; grep -q 'Unknown program' job.json
+          curl -sS -o /dev/null -w '%{http_code}' "${H[@]}" -d '{"action":"install","id":"samba","password":"short"}' "$BASE/api/app" | grep -q 400
+          app '{"action":"install","id":"fail2ban"}'
+          status fail2ban 's["fail2ban"]["running"]'
+          app '{"action":"install","id":"samba","password":"Share-pass-1"}'
+          status samba 's["samba"]["running"] and s["samba"]["share"].endswith("share")'
+          sudo pdbedit -L | tee pdb.txt; test -s pdb.txt
+          testparm -s 2>/dev/null | grep -q '^\[share\]'
+          if grep -q 'Share-pass-1' job.json; then echo 'password leaked into the job output'; exit 1; fi
+          app '{"action":"install","id":"uptime-kuma"}'
+          status uptime-kuma 's["uptime-kuma"]["running"]'
+          for i in $(seq 1 60); do curl -fsS -o /dev/null http://127.0.0.1:3001/ && break; sleep 1; done
+          curl -fsS -o /dev/null http://127.0.0.1:3001/
+          app '{"action":"install","id":"tailscale"}'
+          curl -fsS "${H[@]}" -d '{}' "$BASE/api/tailscale-login" | tee ts.json; echo
+          python3 -c 'import json; t = json.load(open("ts.json")); assert t["authUrl"].startswith("https://login.tailscale.com/"), t'
+          app '{"action":"remove","id":"uptime-kuma"}'
+          status uptime-kuma 'not s["uptime-kuma"]["installed"]'
+          test -d /srv/gabo-apps/uptime-kuma/data
+          app '{"action":"remove","id":"samba"}'
+          status samba 'not s["samba"]["installed"]'
+          app '{"action":"remove","id":"fail2ban"}'
+          app '{"action":"remove","id":"tailscale"}'
+          status tailscale 'not s["tailscale"]["installed"]'
       - name: Management command
         run: |
           gabo-server-admin version

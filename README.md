@@ -94,6 +94,9 @@ Commands that need root ask for sudo by themselves. Settings are stored in `/etc
 
 ## Features
 
+- **Recommended programs** page: Jellyfin, Samba share, Syncthing, Tailscale, AdGuard Home, Uptime Kuma,
+  Vaultwarden and Fail2ban, installed with one click (Ubuntu packages or Docker containers with their data in
+  `/srv/gabo-apps`), with their web page, status and an uninstall button that keeps the data.
 - **System status** card: CPU use and load, memory, swap, uptime, temperature, and how full each disk is
   (yellow above 80 %, red above 90 %). It refreshes every 10 seconds while the page is open.
 - **Docker containers** (shown when Docker is installed): state and health, CPU and memory, published ports with
@@ -126,7 +129,8 @@ This application performs privileged system administration, so:
 - The web process runs as the dedicated unprivileged `gabo-server-admin` user.
 - A root-owned helper (`/usr/local/libexec/gabo-server-admin-helper`, called through one sudo rule) accepts only
   fixed operations: listing services, listening ports and Docker containers, acting on a named, existing systemd
-  service or container, running `apt-get` updates and rebooting.
+  service or container, running `apt-get` updates and rebooting, and installing or removing the programs of its
+  own fixed catalog (the page only sends a program's name; the commands, images and settings are in the helper).
   It does not expose a shell or arbitrary command execution.
 - App updates go through the systemd path unit described above, not through the helper.
 
@@ -173,7 +177,8 @@ check sign-in, layout, translations and API error handling.
 | `server.py` | HTTP server and API |
 | `admin_helper.py` | the root-owned helper with the fixed list of operations |
 | `packages.py` | package facts for the services list: version, description, available update, base system or installed |
-| `static/` | the UI (HTML, JS, CSS, icon) without frameworks; translations in `static/i18n.js` |
+| `sysinfo.py` | system status (CPU, memory, disks…) and which listening ports are web pages |
+| `static/` | the UI (HTML, JS, CSS, icon) without frameworks; translations in `static/i18n.js`, the recommended programs in `static/catalog.js` |
 | `install.sh` | setup wizard / reinstall as a systemd service |
 | `gabo-server-admin.sh` | the `gabo-server-admin` management command (update, status, config…) |
 | `VERSION`, `CHANGELOG.md` | version number and change history |

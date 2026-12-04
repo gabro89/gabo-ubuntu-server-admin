@@ -37,6 +37,12 @@
     </section>
 
     <div id="dashboard" class="hidden">
+      <nav class="tabs" data-i18n-title="nav_label">
+        <a class="tab active" href="#server" data-view="server" data-i18n="nav_server">Server</a>
+        <a class="tab" href="#apps" data-view="apps" data-i18n="nav_apps">Recommended programs</a>
+      </nav>
+
+      <div id="view-server">
       <section class="welcome">
         <div>
           <p class="eyebrow" data-i18n="connected_host">CONNECTED HOST</p>
@@ -150,6 +156,22 @@
         </article>
       </section>
 
+      </div>
+
+      <div id="view-apps" class="hidden">
+        <section class="card">
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow" data-i18n="apps_eyebrow">RECOMMENDED</p>
+              <h2 data-i18n="apps_title">Recommended programs</h2>
+              <p class="muted" data-i18n="apps_hint">A few popular programs for a home server, installed with one click.</p>
+            </div>
+            <button id="refresh-apps" class="button secondary" type="button" data-i18n="refresh">Refresh</button>
+          </div>
+          <div id="app-list"></div>
+        </section>
+      </div>
+
       <section id="job-card" class="card hidden" aria-live="polite">
         <div class="section-heading">
           <div><p class="eyebrow" data-i18n="job_eyebrow">ADMIN TASK</p><h2 id="job-title" data-i18n="working">Working…</h2></div>
@@ -162,6 +184,7 @@
     <footer><span id="version"></span><span data-i18n="footer_note">Use it only on your home network.</span></footer>
   </main>
   <script src="/i18n.js" defer></script>
+  <script src="/catalog.js" defer></script>
   <script src="/app.js" defer></script>
 </body>
 </html>
