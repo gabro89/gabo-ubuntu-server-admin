@@ -134,7 +134,7 @@ jobs:
           H=(-b jar -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF")
           wait_job() { for i in $(seq 1 600); do curl -fsS -b jar "$BASE/api/job" | grep -q '"status": "running"' || break; sleep 0.5; done; curl -fsS -b jar "$BASE/api/job" | tee job.json; echo; }
           curl -fsS -b jar "$BASE/api/remove-preview?package=cron" | tee p.json; echo
-          python3 -c 'import json; p = json.load(open("p.json")); assert "cron" in p["blocked"], p'
+          python3 -c 'import json; p = json.load(open("p.json")); assert p["blocked"] and "cron" in p["remove"], p'
           curl -fsS -b jar "$BASE/api/remove-preview?package=hello" | tee p.json; echo
           python3 -c 'import json; p = json.load(open("p.json")); assert p["remove"] == ["hello"] and not p["blocked"], p'
           curl -sS -o /dev/null -w '%{http_code}' -b jar "$BASE/api/remove-preview?package=-y" | grep -q 400
