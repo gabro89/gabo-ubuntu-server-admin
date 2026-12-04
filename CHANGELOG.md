@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+## 0.3.0 – 2026-12-04
+
 - Services come in two folding groups: *Installed programs* (open) and *System services* (folded). The system ones
   are those that belong to the Ubuntu base system (`ubuntu-server`, `ubuntu-minimal` and the required packages,
   with what they pull in); everything else, and services without a package, count as installed.
