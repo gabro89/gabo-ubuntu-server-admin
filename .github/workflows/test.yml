@@ -236,6 +236,26 @@ jobs:
           sudo bash /opt/gabo-ubuntu-server-admin/install.sh --yes
           sudo grep -q '^GSA_PORT=28100' /etc/gabo-server-admin.env
           curl -fsS -b jar "$BASE/api/status" | grep -q '"authenticated": true'
+      # last: switching on may start the daily apt job at once, and its lock would get in the way of other steps
+      - name: Automatic security updates
+        run: |
+          CSRF="$(curl -fsS -b jar "$BASE/api/status" | python3 -c 'import json,sys; print(json.load(sys.stdin)["csrf"])')"
+          H=(-b jar -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF")
+          wait_job() { for i in $(seq 1 1200); do curl -fsS -b jar "$BASE/api/job" | grep -q '"status": "running"' || break; sleep 0.5; done; curl -fsS -b jar "$BASE/api/job" | tee job.json; echo; }
+          au() { curl -fsS -b jar "$BASE/api/auto-updates" | tee au.json; echo; }
+          au; apt-config dump | grep -i periodic || true
+          python3 -c "import json; a = json.load(open('au.json')); assert a['available'] and isinstance(a['problems'], list), a"
+          curl -fsS "${H[@]}" -d '{"action":"disable"}' "$BASE/api/auto-updates"
+          wait_job; grep -q '"succeeded"' job.json
+          apt-config dump | grep -q 'APT::Periodic::Unattended-Upgrade "0"'
+          au; python3 -c "import json; a = json.load(open('au.json')); assert not a['enabled'] and 'upgrade-off' in a['problems'], a"
+          curl -fsS "${H[@]}" -d '{"action":"enable"}' "$BASE/api/auto-updates"
+          wait_job; grep -q '"succeeded"' job.json
+          apt-config dump | grep -q 'APT::Periodic::Unattended-Upgrade "1"'
+          systemctl is-active apt-daily.timer apt-daily-upgrade.timer
+          au; python3 -c "import json; a = json.load(open('au.json')); assert a['enabled'] and a['installed'] and a['next'], a"
+          curl -fsS -b jar "$BASE/api/auto-updates-log" | python3 -c "import json,sys; assert 'log' in json.load(sys.stdin)"
+          curl -sS -o /dev/null -w '%{http_code}' "${H[@]}" -d '{"action":"x"}' "$BASE/api/auto-updates" | grep -q 400
       - name: Log on failure
         if: failure()
         run: sudo journalctl -u gabo-server-admin -n 50 --no-pager || true

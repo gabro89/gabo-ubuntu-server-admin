@@ -119,6 +119,9 @@ Commands that need root ask for sudo by themselves. Settings are stored in `/etc
 - **Log** button: the last 200 lines of a service's journal, newest first, errors in red.
 - Starts, stops, restarts, enables or disables a service. The app's own service is protected.
 - Checks the Ubuntu package repositories and installs the available upgrades (`apt-get upgrade`, not a distribution upgrade).
+- **Automatic security updates** (`unattended-upgrades`): whether they are on, when they last ran and what they installed,
+  and their log. When they are off, have failed or have not run for a week, the overview warns; one button switches
+  them on (installs the package if needed, sets `/etc/apt/apt.conf.d/20auto-upgrades`, enables the apt-daily timers).
 - **Timers**: scheduled tasks with their next and last run and its result; run now, enable, disable, log.
 - Shows when a restart is needed after updates; restarts or shuts down the server after a confirmation.
 - Shows when a new app version is out, and updates itself from the UI.
@@ -133,7 +136,7 @@ This application performs privileged system administration, so:
 - The web process runs as the dedicated unprivileged `gabo-server-admin` user.
 - A root-owned helper (`/usr/local/libexec/gabo-server-admin-helper`, called through one sudo rule) accepts only
   fixed operations: listing services, listening ports and Docker containers, acting on a named, existing systemd
-  service, timer or container, running `apt-get` updates, rebooting and shutting down, and installing or removing the programs of its
+  service, timer or container, running `apt-get` updates, switching automatic security updates, rebooting and shutting down, and installing or removing the programs of its
   own fixed catalog (the page only sends a program's name; the commands, images and settings are in the helper).
   It does not expose a shell or arbitrary command execution.
 - App updates go through the systemd path unit described above, not through the helper.

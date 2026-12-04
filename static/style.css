@@ -242,6 +242,16 @@ tr.failed td:first-child { box-shadow: inset 3px 0 0 var(--red); }
 .tab:hover { color: var(--text); }
 .tab.active { border-bottom-color: var(--blue); color: var(--text); }
 
+/* automatic security updates, inside the System updates card */
+.auto-updates { margin-top: 18px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-soft); }
+.auto-updates.au-ok { border-color: #2c5a47; }
+.auto-updates.au-bad { border-color: #7a3440; background: #49252d; color: #ffd5d9; }
+.auto-updates.au-bad .muted { color: #f0b8be; }
+.au-title { margin: 0 0 6px; font-weight: 650; color: var(--text); }
+.auto-updates.au-ok .au-title { color: var(--green); }
+.au-fact { margin: 2px 0; font-size: 0.9rem; overflow-wrap: anywhere; }
+.auto-updates .actions { margin-top: 10px; }
+
 /* recommended programs */
 .app-section .subheading { margin-top: 22px; }
 .app-section:first-child .subheading { margin-top: 6px; }

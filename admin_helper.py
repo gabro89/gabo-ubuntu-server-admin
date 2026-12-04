@@ -6,6 +6,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 
 APP_UNIT = "gabo-server-admin.service"
 LOG_LINES = 200
@@ -26,6 +27,12 @@ PROTECTED_PACKAGES = {
     "passwd", "linux-image-generic", "linux-generic", "grub-pc", "grub-efi-amd64", "grub-efi-arm64", "shim-signed",
     "ca-certificates", "iproute2", "git",
 }
+# automatic security updates (unattended-upgrades)
+AUTO_UPDATES_CONF = "/etc/apt/apt.conf.d/20auto-upgrades"
+AUTO_UPDATES_LOG = "/var/log/unattended-upgrades/unattended-upgrades.log"
+AUTO_UPDATES_KEYS = ("APT::Periodic::Update-Package-Lists", "APT::Periodic::Unattended-Upgrade", "APT::Periodic::Enable")
+AUTO_UPDATES_TIMERS = ("apt-daily.timer", "apt-daily-upgrade.timer")
+AUTO_UPDATES_LINE = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d),\d+ (\w+) (.*)$")
 SIZE_UNITS = {
     "b": 1, "kb": 1000, "mb": 1000 ** 2, "gb": 1000 ** 3, "tb": 1000 ** 4,
     "kib": 1024, "mib": 1024 ** 2, "gib": 1024 ** 3, "tib": 1024 ** 4,
@@ -121,7 +128,6 @@ def show_timestamp(value):
         return int(match.group(1)) or None
     match = re.match(r"^\w{3} (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)", value)
     if match:
-        import time
         return int(time.mktime(time.strptime(match.group(1), "%Y-%m-%d %H:%M:%S")))
     return None
 
@@ -270,6 +276,136 @@ def check_package_updates():
         if len(fields) >= 2:
             updates.append(fields[1])
     return {"updates": updates, "count": len(updates)}
+
+
+# ------------------------------------------------------------------ automatic security updates
+def apt_settings(text):
+    """`apt-config dump` lines like `APT::Periodic::Unattended-Upgrade "1";` as a dict."""
+    values = {}
+    for line in text.splitlines():
+        match = re.match(r'^(\S+) "(.*)";$', line.strip())
+        if match:
+            values[match.group(1)] = match.group(2)
+    return values
+
+
+def setting_on(value):
+    """APT::Periodic values are a number of days ("0" = never) or a time span like "always"."""
+    return bool(value) and value.strip() not in ("0", "false", "no")
+
+
+def log_time(stamp):
+    try:
+        return int(time.mktime(time.strptime(stamp, "%Y-%m-%d %H:%M:%S")))
+    except ValueError:
+        return None
+
+
+def parse_auto_updates_log(text):
+    """The last run of unattended-upgrade, and the last one that installed something."""
+    runs = []
+    for line in text.splitlines():
+        match = AUTO_UPDATES_LINE.match(line)
+        if not match:
+            continue
+        stamp, level, message = match.groups()
+        if message.startswith("Starting unattended upgrades script"):
+            runs.append({"time": log_time(stamp), "result": "running", "packages": [], "errors": []})
+            continue
+        if not runs:
+            continue
+        current = runs[-1]
+        if message.startswith("Packages that will be upgraded:"):
+            current["packages"] = message.split(":", 1)[1].split()
+        elif message.startswith("All upgrades installed"):
+            current["result"] = "upgraded"
+        elif message.startswith("No packages found that can be upgraded unattended"):
+            current["result"] = "none"
+        elif level in ("ERROR", "CRITICAL") or "upgrades failed" in message:
+            current["result"] = "error"
+            if len(current["errors"]) < 5:
+                current["errors"].append(message[:300])
+    last = runs[-1] if runs else None
+    if last and last["result"] == "running" and last["errors"]:
+        last["result"] = "error"
+    upgraded = next((run for run in reversed(runs) if run["result"] == "upgraded" and run["packages"]), None)
+    return last, upgraded
+
+
+def read_tail(path, size=256 * 1024):
+    try:
+        with open(path, "rb") as handle:
+            handle.seek(0, os.SEEK_END)
+            handle.seek(max(0, handle.tell() - size))
+            return handle.read().decode("utf-8", "replace")
+    except OSError:
+        return ""
+
+
+def auto_updates_status():
+    if not os.access("/usr/bin/apt-config", os.X_OK):
+        return {"available": False}
+    installed = package_installed("unattended-upgrades")
+    settings = apt_settings(run(["/usr/bin/apt-config", "dump"], timeout=60).stdout)
+    lists = setting_on(settings.get(AUTO_UPDATES_KEYS[0], ""))
+    upgrade = setting_on(settings.get(AUTO_UPDATES_KEYS[1], ""))
+    periodic = setting_on(settings.get(AUTO_UPDATES_KEYS[2], "1"))   # unset means on; "0" stops the whole daily apt job
+    timers = {item.get("Id", ""): item for item in systemctl_show(
+        list(AUTO_UPDATES_TIMERS), ("Id", "UnitFileState", "ActiveState", "NextElapseUSecRealtime"))}
+    timers_on = all(timers.get(name, {}).get("ActiveState") == "active" for name in AUTO_UPDATES_TIMERS)
+    problems = [name for name, ok in (("not-installed", installed), ("lists-off", lists), ("upgrade-off", upgrade),
+                                      ("periodic-off", periodic), ("timers-off", timers_on)) if not ok]
+    last, upgraded = parse_auto_updates_log(read_tail(AUTO_UPDATES_LOG)) if installed else (None, None)
+    return {
+        "available": True,
+        "enabled": not problems,
+        "problems": problems,
+        "installed": installed,
+        "next": show_timestamp(timers.get("apt-daily-upgrade.timer", {}).get("NextElapseUSecRealtime")) if timers_on else None,
+        "automaticReboot": settings.get("Unattended-Upgrade::Automatic-Reboot", "").lower() in ("1", "true", "yes"),
+        "lastRun": last,
+        "lastUpgrade": upgraded,
+    }
+
+
+def auto_updates_config(text, unattended):
+    """The 20auto-upgrades file with the switches set; any other line in it stays. Switched on, it also overrides an
+    `APT::Periodic::Enable "0"` of an earlier file (10periodic), which would stop the daily apt job altogether."""
+    kept = [line for line in text.splitlines() if line.strip() and not line.strip().startswith(AUTO_UPDATES_KEYS)]
+    lines = ['{} "1";'.format(AUTO_UPDATES_KEYS[0]), '{} "{}";'.format(AUTO_UPDATES_KEYS[1], "1" if unattended else "0")]
+    if unattended:
+        lines.append('{} "1";'.format(AUTO_UPDATES_KEYS[2]))
+    return "\n".join(kept + lines) + "\n"
+
+
+def set_auto_updates(enable):
+    log = []
+    if enable and not package_installed("unattended-upgrades"):
+        run(["/usr/bin/apt-get", "update"], timeout=30 * 60)
+        apt_install(["unattended-upgrades"], log)
+    try:
+        current = open(AUTO_UPDATES_CONF, encoding="utf-8").read()
+    except FileNotFoundError:
+        current = ""
+    write_file(AUTO_UPDATES_CONF, auto_updates_config(current, enable))
+    log.append("{}: Unattended-Upgrade \"{}\"".format(AUTO_UPDATES_CONF, "1" if enable else "0"))
+    if enable:
+        run(["/usr/bin/systemctl", "unmask", *AUTO_UPDATES_TIMERS], timeout=60)
+        run(["/usr/bin/systemctl", "enable", "--now", *AUTO_UPDATES_TIMERS], timeout=2 * 60)
+        log.append("systemctl enable --now " + " ".join(AUTO_UPDATES_TIMERS))
+    status = auto_updates_status()
+    if enable and not status["enabled"]:
+        raise RuntimeError("Still not switched on ({}). Another file in /etc/apt/apt.conf.d may override {}.".format(
+            ", ".join(status["problems"]), AUTO_UPDATES_CONF))
+    if not enable and "upgrade-off" not in status["problems"]:
+        raise RuntimeError("Still switched on: another file in /etc/apt/apt.conf.d sets APT::Periodic::Unattended-Upgrade.")
+    log.append("Automatic security updates are {}.".format("on" if enable else "off"))
+    return "\n".join(log)
+
+
+def auto_updates_log():
+    lines = read_tail(AUTO_UPDATES_LOG, 128 * 1024).splitlines()
+    return "\n".join(lines[-LOG_LINES:])
 
 
 def split_address(local):
@@ -887,7 +1023,6 @@ def tailscale_login():
         return state
     subprocess.run(["/usr/bin/systemd-run", "--unit=gabo-tailscale-up", "--collect", "--quiet",
                     "/usr/bin/tailscale", "up", "--timeout=15m"], capture_output=True, timeout=30, check=False)
-    import time
     for _ in range(40):
         state = tailscale_state()
         if state["authUrl"] or state["state"] == "Running":
@@ -937,6 +1072,14 @@ def dispatch(args):
         return remove_app(args[1])
     if args == ["tailscale-login"]:
         return tailscale_login()
+    if args == ["auto-updates"]:
+        return auto_updates_status()
+    if len(args) == 2 and args[0] == "auto-updates":
+        if args[1] not in ("enable", "disable"):
+            raise ValueError("Unsupported action.")
+        return set_auto_updates(args[1] == "enable")
+    if args == ["auto-updates-log"]:
+        return auto_updates_log()
     if args == ["check-updates"]:
         return check_package_updates()
     if args == ["upgrade"]:

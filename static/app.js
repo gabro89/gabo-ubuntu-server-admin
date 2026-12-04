@@ -28,6 +28,8 @@ const state = {
   apps: null,            // /api/apps answer: {id: {installed, running, …}}
   appsError: "",
   appsLoading: false,
+  autoUpdates: null,     // /api/auto-updates answer
+  autoUpdatesError: "",
 };
 const SYSTEM_REFRESH_MS = 10000;
 
@@ -115,6 +117,7 @@ function renderAll() {
   renderPorts();
   renderApps();
   renderPackages();
+  renderAutoUpdates();
   renderApp();
   renderJob();
 }
@@ -1030,17 +1033,19 @@ function renderTabs() {
 
 function renderOverviewAlert(counts) {
   const alert = $("#overview-alert");
+  const issue = autoUpdatesIssue();
   const lines = [
     ["services", counts.services && t("ov_failed_services", counts.services)],
     ["timers", counts.timers && t("ov_failed_timers", counts.timers)],
     ["containers", counts.containers && t("ov_failed_containers", counts.containers)],
+    ["auto-updates", issue && t(`au_issue_${issue}`)],   // not a view: the overview opens and scrolls to the card
   ].filter(([, text]) => text);
   alert.classList.toggle("hidden", !lines.length);
-  alert.replaceChildren(...lines.map(([view, text]) => {
+  alert.replaceChildren(...lines.map(([target, text]) => {
     const line = document.createElement("span");
     line.textContent = `⚠ ${text} `;
     const link = document.createElement("a");
-    link.href = `#${view}`;
+    link.href = `#${target}`;
     link.textContent = t("ov_show");
     line.append(link);
     return line;
@@ -1263,6 +1268,7 @@ async function openLogs(title, path) {
 /* journalctl -o short-iso: "2026-12-04T03:00:01+0100 source[pid]: message"; docker logs --timestamps: "2026-…Z message" */
 const JOURNAL_LINE = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)([+-]\d\d):?(\d\d)\s+([^\s:[]+)(?:\[\d+\])?:\s?(.*)$/;
 const STAMPED_LINE = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z)\s(.*)$/;
+const LEVEL_LINE = /^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d),\d+ ([A-Z]+) (.*)$/;
 const LOG_ERROR = /\b(error|errors|failed|failure|fatal|panic|critical|exception|denied|traceback|segfault|killed)\b|\bexit(?:ed)?[ ,].*\b(?:code|status)[=: ]*[1-9]/i;
 const LOG_WARNING = /\b(warn|warning|deprecated|timeout|timed out|retry|retrying|unable|cannot|can't|refused)\b/i;
 
@@ -1271,6 +1277,8 @@ function parseLogLine(line) {
   if (match) return { time: new Date(`${match[1]}${match[2]}:${match[3]}`), source: match[4], text: match[5] };
   match = STAMPED_LINE.exec(line);
   if (match) return { time: new Date(match[1]), source: "", text: match[2] };
+  match = LEVEL_LINE.exec(line);   // local time; the level is shown only when it is not INFO
+  if (match) return { time: new Date(`${match[1]}T${match[2]}`), source: match[3] === "INFO" ? "" : match[3], text: match[4] };
   return null;
 }
 
@@ -1298,7 +1306,8 @@ function renderLog(output, text) {
   output.classList.toggle("no-source", !entries.some((entry) => entry.source));
   const rows = entries.map((entry) => {
     const message = entry.lines.join("\n");
-    const level = LOG_ERROR.test(message) ? " log-error" : LOG_WARNING.test(message) ? " log-warning" : "";
+    const tested = `${entry.source} ${message}`;
+    const level = LOG_ERROR.test(tested) ? " log-error" : LOG_WARNING.test(tested) ? " log-warning" : "";
     return `<div class="log-entry${level}"><time>${escapeHtml(logTime(entry.time))}</time>`
       + `<span class="log-source">${escapeHtml(entry.source)}</span><span class="log-message">${escapeHtml(message)}</span></div>`;
   });
@@ -1330,6 +1339,103 @@ function renderPackages() {
   else if (Array.isArray(packages)) text = packages.length ? t("pkg_found", packages.length, packages.join(", ")) : t("pkg_none");
   $("#package-status").textContent = text;
   $("#upgrade").disabled = !Array.isArray(packages) || packages.length === 0;
+}
+
+/* ------------------------------------------------------------------ automatic security updates */
+const AU_STALE_DAYS = 7;
+
+/* "off", "failed", "stale" or "" – what the overview warns about */
+function autoUpdatesIssue() {
+  const info = state.autoUpdates;
+  if (!info || !info.available) return "";
+  if (!info.enabled) return "off";
+  const last = info.lastRun;
+  if (last && last.result === "error") return "failed";
+  if (last && last.time && Date.now() / 1000 - last.time > AU_STALE_DAYS * 86400) return "stale";
+  return "";
+}
+
+function auFact(label, value) {
+  const row = document.createElement("p");
+  row.className = "au-fact";
+  row.innerHTML = `<span class="muted">${escapeHtml(label)}</span> ${escapeHtml(value)}`;
+  return row;
+}
+
+function auLastRun(run) {
+  if (!run || !run.time) return t("au_never");
+  const when = `${clockTime(run.time)} (${relativeTime(run.time)})`;
+  if (run.result === "upgraded") return `${when} – ${t("au_installed", run.packages.length)}`;
+  if (run.result === "none") return `${when} – ${t("au_nothing")}`;
+  if (run.result === "error") return `${when} – ${t("au_error")}`;
+  return `${when} – ${t("au_running")}`;
+}
+
+function renderAutoUpdates() {
+  const box = $("#auto-updates");
+  const info = state.autoUpdates;
+  if (state.autoUpdatesError) {
+    box.className = "auto-updates";
+    box.innerHTML = `<p class="error">${escapeHtml(state.autoUpdatesError)}</p>`;
+    return;
+  }
+  if (!info || !info.available) {
+    box.className = "auto-updates hidden";
+    return;
+  }
+  const issue = autoUpdatesIssue();
+  box.className = `auto-updates ${issue ? "au-bad" : "au-ok"}`;
+  const title = document.createElement("p");
+  title.className = "au-title";
+  title.textContent = issue ? `⚠ ${t(`au_title_${issue}`)}` : `✓ ${t("au_title_on")}`;
+  const parts = [title];
+  if (issue === "off") {
+    parts.push(auFact("", t("au_off_hint")));
+    if (info.problems.includes("not-installed")) parts.push(auFact("", t("au_not_installed")));
+    else if (info.problems.includes("timers-off") || info.problems.includes("periodic-off")) parts.push(auFact("", t("au_timers_off")));
+  } else {
+    parts.push(auFact(t("au_last_run"), auLastRun(info.lastRun)));
+    if (issue === "failed" && info.lastRun.errors.length) parts.push(auFact("", info.lastRun.errors[info.lastRun.errors.length - 1]));
+    if (info.lastUpgrade && info.lastUpgrade !== info.lastRun && info.lastUpgrade.time !== (info.lastRun || {}).time) {
+      parts.push(auFact(t("au_last_upgrade"), `${clockTime(info.lastUpgrade.time)} – ${info.lastUpgrade.packages.join(", ")}`));
+    } else if (info.lastRun && info.lastRun.result === "upgraded") {
+      parts.push(auFact(t("au_packages"), info.lastRun.packages.join(", ")));
+    }
+    if (info.next) parts.push(auFact(t("au_next"), `${clockTime(info.next)} (${relativeTime(info.next)})`));
+    parts.push(auFact(t("au_reboot"), t(info.automaticReboot ? "au_reboot_yes" : "au_reboot_no")));
+  }
+  const actions = document.createElement("div");
+  actions.className = "actions";
+  if (issue === "off") actions.append(actionButton(t("au_enable"), "primary", enableAutoUpdates));
+  if (info.installed) actions.append(actionButton(t("act_logs"), issue === "failed" ? "danger" : "secondary",
+    () => openLogs(t("au_log_title"), "/api/auto-updates-log")));
+  if (issue !== "off") actions.append(actionButton(t("au_disable"), "secondary", disableAutoUpdates));
+  parts.push(actions);
+  box.replaceChildren(...parts);
+}
+
+async function enableAutoUpdates() {
+  await startJob("/api/auto-updates", { action: "enable" });
+}
+
+async function disableAutoUpdates() {
+  const body = document.createElement("p");
+  body.textContent = t("au_disable_confirm");
+  if (!await askConfirm(t("au_disable_title"), body, t("au_disable"), true)) return;
+  await startJob("/api/auto-updates", { action: "disable" });
+}
+
+async function loadAutoUpdates() {
+  state.autoUpdatesError = "";
+  try {
+    state.autoUpdates = await request("/api/auto-updates");
+  } catch (error) {
+    if (error.status === 401) return;
+    state.autoUpdates = null;
+    state.autoUpdatesError = error.message;
+  }
+  renderAutoUpdates();
+  renderTabs();
 }
 
 function renderApp() {
@@ -1366,6 +1472,7 @@ function jobTitle(job) {
     return t(job.action === "app-install" ? "job_app_install" : "job_app_remove", app ? appText(app).name : job.args[0]);
   }
   if (job.action === "remove") return t("job_remove", job.args[0]);
+  if (job.action === "auto-updates") return t(job.args[0] === "enable" ? "job_au_enable" : "job_au_disable");
   return t(`job_${job.action.replaceAll("-", "_")}`);
 }
 
@@ -1390,7 +1497,7 @@ async function loadStatus() {
   renderApp();
   startSystemPoll();
   showView();
-  await Promise.all([loadSystem(), loadServices(), loadTimers(), loadContainers(), loadPorts(), loadJob(), checkAppUpdate(false)]);
+  await Promise.all([loadSystem(), loadServices(), loadTimers(), loadContainers(), loadPorts(), loadAutoUpdates(), loadJob(), checkAppUpdate(false)]);
 }
 
 async function loadServices() {
@@ -1446,6 +1553,7 @@ async function loadJob() {
   if (job.status === "succeeded" && job.action === "service") await Promise.all([loadServices(), loadPorts(), loadContainers()]);
   if (job.action === "service" || job.action === "timer") await loadTimers();   // last run, result, enabled
   if (job.action === "container") await Promise.all([loadContainers(), loadPorts()]);   // also after a failed start
+  if (job.action === "auto-updates" || job.action === "upgrade") await loadAutoUpdates();
   if (job.action === "app-install" || job.action === "app-remove") {
     await Promise.all([loadApps(), loadServices(), loadContainers(), loadPorts()]);
   }

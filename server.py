@@ -441,6 +441,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.send_json(200, json.loads(helper_call("apps", timeout=90)))
             except (RuntimeError, OSError, subprocess.TimeoutExpired, json.JSONDecodeError) as exc:
                 raise ApiError(502, "helper_failed", str(exc))
+        if path == "/api/auto-updates":
+            try:
+                return self.send_json(200, json.loads(helper_call("auto-updates", timeout=90)))
+            except (RuntimeError, OSError, subprocess.TimeoutExpired, json.JSONDecodeError) as exc:
+                raise ApiError(502, "helper_failed", str(exc))
+        if path == "/api/auto-updates-log":
+            try:
+                return self.send_json(200, {"log": helper_text(helper_call("auto-updates-log", timeout=60))})
+            except (RuntimeError, OSError, subprocess.TimeoutExpired) as exc:
+                raise ApiError(502, "helper_failed", str(exc))
         if path == "/api/remove-preview":
             package = self.package_name((query.get("package") or [""])[0])
             try:
@@ -548,6 +558,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     raise ApiError(400, "share_password_short", "The share password must be at least 8 characters.")
                 options["password"] = password
             return self.send_json(202, create_job("app-" + action, (app_id,), stdin=json.dumps(options)))
+        if path == "/api/auto-updates":
+            action = str(data.get("action", ""))
+            if action not in ("enable", "disable"):
+                raise ApiError(400, "unsupported_action", "Unsupported action.")
+            return self.send_json(202, create_job("auto-updates", (action,)))
         if path == "/api/tailscale-login":
             try:
                 return self.send_json(200, json.loads(helper_call("tailscale-login", timeout=60)))

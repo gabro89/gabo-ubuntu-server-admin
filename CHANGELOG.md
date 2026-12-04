@@ -4,6 +4,13 @@
 
 ## Unreleased
 
+- **Automatic security updates** in the System updates card: whether Ubuntu installs security fixes by itself
+  (`unattended-upgrades`), when it last ran, what it installed last, the next run, whether it restarts by itself, and
+  its log. The overview warns when they are off, when the last run failed, or when they have not run for a week.
+- **Switch on** installs `unattended-upgrades` if it is missing, sets both switches in `/etc/apt/apt.conf.d/20auto-upgrades`
+  (other lines of the file stay) and enables the apt-daily timers; it says so if another apt setting still keeps them
+  off. **Switch off** asks first.
+
 ## 0.9.0 – 2026-12-04
 
 - The page is split into tabs: **Overview** (server, restart and shut down, system status, updates), **Services**,
