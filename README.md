@@ -1,24 +1,56 @@
 # Gabo Ubuntu Server Admin
 
-A small, dependency-free web interface for a personal Ubuntu server. It lists systemd services, shows which ones are enabled at boot, manages individual services, checks and installs Ubuntu package updates, updates this application, and can reboot the server.
+A small web interface for a personal Ubuntu server. It lists systemd services and shows which ones start at boot,
+starts, stops and enables them, checks and installs Ubuntu package updates, updates itself, and can reboot the server.
 
-The backend uses Python's standard library. The browser UI uses plain JavaScript, HTML, and CSS. No Node.js runtime, database, or Python packages are needed.
+The backend uses only Python's standard library, the UI is plain JavaScript, HTML and CSS: no pip, no npm,
+no database. It needs Python 3.8 or newer and systemd.
 
-## Important security boundary
-
-This application performs privileged system administration. It requires a password and runs its web process as a dedicated unprivileged user. A root-owned helper accepts only fixed operations: listing services, acting on a named systemd service, running `apt-get` updates, updating this application from its configured Git remote, and rebooting. It does not expose a shell or arbitrary command execution.
-
-Keep it on a trusted LAN and put it behind HTTPS. The default listener is `127.0.0.1`, intended for a local reverse proxy. Do not expose the HTTP port directly to the public internet. The web session cookie is Secure by default; local HTTP testing requires explicitly setting `GSA_COOKIE_SECURE=0`.
+The interface is available in **English and Hungarian**: switch it with the **HU / EN** buttons in the top right.
 
 ## Install
 
-On the Ubuntu server:
+On the Ubuntu (or Debian) server:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/gabro89/gabo-ubuntu-server-admin/main/install.sh | sudo bash
 ```
 
-The installer asks for a strong admin password and installs a systemd service. The app listens on `127.0.0.1:28100` by default. Configure a reverse proxy with TLS on the same server, for example with Caddy:
+or from a clone:
+
+```bash
+git clone https://github.com/gabro89/gabo-ubuntu-server-admin.git
+sudo bash gabo-ubuntu-server-admin/install.sh
+```
+
+The **setup wizard** asks a few questions. Press Enter to accept the default for each one:
+
+1. **Language** of the wizard and the default language of the UI
+2. **Port**, default **28100**. The wizard checks that the port is free and suggests another one if it isn't.
+3. **Where it is reachable from**: only this machine (`127.0.0.1`, behind an HTTPS proxy or an SSH tunnel; recommended),
+   the whole network, or a specific address
+4. **HTTPS or plain HTTP** in the browser. With HTTPS the sign-in cookie is marked Secure, so it only travels
+   over an encrypted connection. Choose plain HTTP for an SSH tunnel or a trusted local network.
+5. **Password**, at least 14 characters, stored as a PBKDF2 hash, never in plain text
+6. **Updates**: whether the UI should tell you when a new version is out, and allow updating from there.
+   Optionally **automatic updates**: new app versions are installed by themselves every night between 4 and 5 am
+   (log: `sudo journalctl -u gabo-server-admin-autoupdate`). Ubuntu packages are never upgraded automatically.
+
+The wizard also installs missing packages (`python3`, `git`, `sudo`), opens the port in `ufw`/`firewalld` if you
+ask it to, and sets the program up as a **systemd service** that starts on every boot.
+
+To just **look at the wizard** without installing anything, run `bash install.sh --demo`. It asks every question,
+then only lists what it would do. It needs no root or systemd, so it also runs in Git Bash on Windows.
+
+For an unattended install:
+
+```bash
+sudo GSA_PASSWORD='a long password here' bash install.sh --yes --lang en --port 28100 --https
+```
+
+### HTTPS with Caddy
+
+With the default settings (`127.0.0.1` and HTTPS) put a reverse proxy with TLS on the same server, for example Caddy:
 
 ```caddy
 admin.example.com {
@@ -26,87 +58,118 @@ admin.example.com {
 }
 ```
 
-Then open `https://admin.example.com`. For a private LAN-only setup, use a private DNS name and restrict the proxy with a firewall. Do not configure the app or proxy for unauthenticated access.
+Then open `https://admin.example.com`. For a LAN-only setup use a private DNS name and restrict the proxy with a firewall.
 
-### Quick test over SSH
+### Through an SSH tunnel
 
-For a first test without setting up a domain or exposing a port, temporarily disable the Secure cookie flag on the server:
-
-```bash
-sudo sed -i 's/^GSA_COOKIE_SECURE=1$/GSA_COOKIE_SECURE=0/' /etc/gabo-server-admin.env
-sudo systemctl restart gabo-server-admin
-```
-
-From your computer, open an SSH tunnel and keep it running:
+If you chose *plain HTTP* and *only this machine*, open a tunnel from your computer and keep it running:
 
 ```bash
 ssh -L 28100:127.0.0.1:28100 YOUR_USER@YOUR_SERVER
 ```
 
-Open `http://127.0.0.1:28100` in your browser and sign in with the installer password. The connection is carried inside SSH. After testing, restore the Secure cookie setting:
+Then open `http://127.0.0.1:28100`. The connection is carried inside SSH.
+To switch between HTTPS and plain HTTP later, run `sudo gabo-server-admin config`.
+
+## Update
 
 ```bash
-sudo sed -i 's/^GSA_COOKIE_SECURE=0$/GSA_COOKIE_SECURE=1/' /etc/gabo-server-admin.env
-sudo systemctl restart gabo-server-admin
+sudo gabo-server-admin update
 ```
 
-To select another listen address or port on first install:
+This pulls the latest version from GitHub, prints what changed and restarts the service with your settings.
+When a newer version is available, a green **"New version"** badge appears in the top bar, and the
+*Application update* card offers **Update now**: the server runs the same command and the page reloads by itself.
 
-```bash
-sudo GSA_HOST=127.0.0.1 GSA_PORT=28100 bash install.sh
-```
+The web process does not get root rights for this. It only drops a request file into `/var/lib/gabo-server-admin`,
+which the `gabo-server-admin-update.path` systemd unit watches; that runs `gabo-server-admin update` as root,
+outside the web service. The log is in `/var/log/gabo-server-admin-update.log`.
+
+## Management command
+
+| Command | What it does |
+|---|---|
+| `sudo gabo-server-admin status` | is it running, version, address |
+| `gabo-server-admin version` | installed version |
+| `sudo gabo-server-admin check` | is there a new version on GitHub |
+| `sudo gabo-server-admin update` | update to the latest version and restart |
+| `sudo gabo-server-admin config` | run the setup wizard again (port, HTTPS, password…) |
+| `sudo gabo-server-admin password` | change the password |
+| `sudo gabo-server-admin restart` | restart the service (`start` and `stop` also work) |
+| `sudo gabo-server-admin logs` | follow the log |
+| `sudo gabo-server-admin uninstall` | remove it |
+
+Commands that need root ask for sudo by themselves. Settings are stored in `/etc/gabo-server-admin.env`
+(readable only by root) and the program in `/opt/gabo-ubuntu-server-admin`, which is a git clone.
 
 ## Features
 
-- Lists systemd services, their active state, and boot enablement.
-- Starts, stops, restarts, enables, or disables an individual service.
-- Checks Ubuntu package repositories and installs available package upgrades. It uses `apt-get upgrade`, not a distribution upgrade.
-- Checks GitHub for a newer app version and updates the app.
-- Reboots the server after an explicit confirmation.
-- Requires authentication and a per-session CSRF token for administrative actions.
+- Lists systemd services, their active state and whether they start at boot.
+- Starts, stops, restarts, enables or disables a service. The app's own service is protected.
+- Checks the Ubuntu package repositories and installs the available upgrades (`apt-get upgrade`, not a distribution upgrade).
+- Shows when a restart is needed after updates, and reboots the server after a confirmation.
+- Shows when a new app version is out, and updates itself from the UI.
+- English and Hungarian interface.
+- Sign-ins survive restarts and updates; repeated wrong passwords are blocked for 15 minutes.
+  Every administrative action needs a per-session CSRF token.
 
-## Management
+## Security
 
-```bash
-sudo gabo-server-admin status
-sudo gabo-server-admin update
-sudo gabo-server-admin password
-sudo gabo-server-admin restart
-sudo gabo-server-admin logs
-sudo gabo-server-admin uninstall
-```
+This application performs privileged system administration, so:
 
-Settings are stored in `/etc/gabo-server-admin.env`. The app and its root-owned helper are installed under `/opt/gabo-ubuntu-server-admin` and `/usr/local/libexec/`. The web process has no general root shell access.
+- The web process runs as the dedicated unprivileged `gabo-server-admin` user.
+- A root-owned helper (`/usr/local/libexec/gabo-server-admin-helper`, called through one sudo rule) accepts only
+  fixed operations: listing services, acting on a named, existing systemd service, running `apt-get` updates and rebooting.
+  It does not expose a shell or arbitrary command execution.
+- App updates go through the systemd path unit described above, not through the helper.
+
+Keep it on a trusted network and put it behind HTTPS. Do not open the port directly to the internet;
+use a VPN (Tailscale, WireGuard) or an HTTPS reverse proxy.
 
 ## Development
 
-Python 3 and Node.js are needed only to run the local checks. The production server itself needs Python 3 and systemd.
+Python 3 and Node.js are needed only to run the local checks.
 
 ```bash
 python3 -m unittest discover -s tests -v
 python3 -m py_compile server.py admin_helper.py
-node --check static/app.js
-bash -n install.sh gabo-server-admin.sh release.sh
+for f in static/*.js; do node --check "$f"; done
+for f in *.sh; do bash -n "$f"; done
 ```
 
-To run the web app locally, create a PBKDF2 hash and set `GSA_PASSWORD_HASH`:
+To run the web app locally:
 
 ```bash
-read -r -s -p "Password: " PASSWORD
-export GSA_PASSWORD_HASH="$(PASSWORD="$PASSWORD" python3 -c 'import hashlib,os,secrets; p=os.environ["PASSWORD"].encode(); s=secrets.token_bytes(16); n=310000; print("pbkdf2_sha256:{}:{}:{}".format(n,s.hex(),hashlib.pbkdf2_hmac("sha256",p,s,n).hex()))')"
-unset PASSWORD
+export GSA_PASSWORD_HASH="$(python3 server.py --hash-password)"   # type the password, then Enter
 GSA_COOKIE_SECURE=0 python3 server.py
 ```
 
-The authenticated UI expects the privileged helper and sudo policy installed on an Ubuntu host; local development can still verify login, layout, and API error handling.
+The authenticated UI expects the privileged helper and sudo rule installed on an Ubuntu host; locally you can still
+check sign-in, layout, translations and API error handling.
 
-## Releases and updates
+## Releasing a new version (for the developer)
 
-`release.sh` updates `VERSION` and `CHANGELOG.md`, creates and pushes a version tag, and GitHub Actions publishes a Release for each `vX.Y.Z` tag. The app update check compares the installed version with `main`; publish releases from the main branch so servers can update with:
+1. While developing, note the changes under `## Unreleased` in `CHANGELOG.md` (optional: if it is empty,
+   the commit messages are used).
+2. Release with one command (on Windows from Git Bash):
+   ```bash
+   ./release.sh            # patch: 0.2.0 → 0.2.1   (also: minor, major, or an exact 1.0.0; --dry-run to preview)
+   ```
+   It runs the checks and tests, updates `VERSION` and `CHANGELOG.md`, commits, creates the `vX.Y.Z` tag and pushes everything.
+   GitHub Actions then creates the release page under *Releases*.
+3. Servers show the update badge within a day (*Check for updates* shows it right away).
 
-```bash
-sudo gabo-server-admin update
-```
+## Files
+
+| File | What it is |
+|---|---|
+| `server.py` | HTTP server and API |
+| `admin_helper.py` | the root-owned helper with the fixed list of operations |
+| `static/` | the UI (HTML, JS, CSS, icon) without frameworks; translations in `static/i18n.js` |
+| `install.sh` | setup wizard / reinstall as a systemd service |
+| `gabo-server-admin.sh` | the `gabo-server-admin` management command (update, status, config…) |
+| `VERSION`, `CHANGELOG.md` | version number and change history |
+| `release.sh` | releases a new version (developer tool) |
 
 ## License
 

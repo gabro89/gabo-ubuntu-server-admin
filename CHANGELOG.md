@@ -1,5 +1,22 @@
 # Changelog
 
+<!-- Write new changes under "Unreleased"; release.sh turns it into the version heading. -->
+
+## Unreleased
+
+- New setup wizard, like Gabo Commander's: English or Hungarian, port with a free-port check, where it is reachable
+  from, HTTPS or plain HTTP, password, update notice and nightly automatic updates. Summary before installing,
+  optional `ufw`/`firewalld` rule, `--demo` to try it without changing anything, `--yes` for unattended installs.
+- The management command learned `config`, `check`, `start` and `stop`, asks for sudo by itself and speaks Hungarian too.
+- The UI is available in English and Hungarian (HU / EN in the top bar).
+- A "New version" badge appears when a new release is out; *Update now* installs it from the UI and reloads the page.
+  The update runs in its own systemd unit, so the app's restart no longer cuts it off, and the app is now really
+  restarted after an update.
+- Sign-ins survive restarts and updates.
+- The settings file is readable only by root; the root helper no longer handles app updates.
+- `release.sh` keeps an `## Unreleased` section, runs the checks and tests, and asks before pushing.
+- CI installs the app on a fresh runner and tests signing in, a service action, the update command and updating from the UI.
+
 ## 0.1.2 - 2026-12-03
 
 - Read the installer password from the terminal when invoked through a pipe.
