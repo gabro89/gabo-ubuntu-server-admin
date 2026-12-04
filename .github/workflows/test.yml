@@ -6,23 +6,85 @@ on:
   workflow_dispatch:
 
 jobs:
-  checks:
+  lint:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.x"
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-      - name: Python syntax and tests
+      - name: Python syntax and unit tests
         run: |
           python3 -m py_compile server.py admin_helper.py
           python3 -m unittest discover -s tests -v
       - name: JavaScript syntax
-        run: node --check static/app.js
-      - name: Shell syntax
+        run: for f in static/*.js; do node --check "$f"; done
+      - name: Shell syntax + shellcheck
         run: |
-          for file in *.sh; do bash -n "$file"; done
+          for f in *.sh; do bash -n "$f"; done
+          shellcheck -S error *.sh
 
+  install:
+    runs-on: ubuntu-latest
+    env:
+      BASE: http://127.0.0.1:28100
+      PW: a long ci test password
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install from the clone (non-interactive wizard)
+        run: sudo GSA_PASSWORD="$PW" bash install.sh --yes --lang en --port 28100 --no-https
+      - name: Service, helper and sudo rule are in place
+        run: |
+          systemctl is-active gabo-server-admin
+          systemctl is-enabled gabo-server-admin-update.path
+          id gabo-server-admin
+          sudo test "$(stat -c '%U %a' /usr/local/libexec/gabo-server-admin-helper)" = "root 755"
+          sudo test "$(stat -c '%a' /etc/gabo-server-admin.env)" = 600
+          sudo grep -q '^GSA_COOKIE_SECURE=0' /etc/gabo-server-admin.env
+      - name: Sign in and use the API
+        run: |
+          curl -sS "$BASE/api/status" | tee s.json; grep -q '"code": "auth_required"' s.json
+          curl -sS -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d '{"password":"wrong"}' "$BASE/api/login" | grep -q 403
+          curl -fsS -c jar -H 'Content-Type: application/json' -d "{\"password\":\"$PW\"}" "$BASE/api/login"
+          curl -fsS -b jar "$BASE/api/status" | tee s.json
+          grep -q "\"version\": \"$(cat VERSION)\"" s.json
+          grep -q '"selfupdate": true' s.json
+          curl -fsS -b jar "$BASE/api/services" | grep -q '"ssh.service"\|"cron.service"'
+          curl -fsS "$BASE/" | grep -q 'i18n.js'
+          curl -fsS "$BASE/i18n.js" | grep -q 'Bejelentkezés'
+      - name: Service action through the root helper
+        run: |
+          CSRF="$(curl -fsS -b jar "$BASE/api/status" | python3 -c 'import json,sys; print(json.load(sys.stdin)["csrf"])')"
+          H=(-b jar -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF")
+          curl -sS -o /dev/null -w '%{http_code}' "${H[@]}" -d '{"action":"stop","unit":"gabo-server-admin.service"}' "$BASE/api/service" | grep -q 202
+          for i in $(seq 1 20); do curl -fsS -b jar "$BASE/api/job" | grep -q '"failed"' && break; sleep 0.5; done
+          curl -fsS -b jar "$BASE/api/job" | grep -q 'protected'
+          curl -fsS "${H[@]}" -d '{"action":"restart","unit":"cron.service"}' "$BASE/api/service"
+          for i in $(seq 1 20); do curl -fsS -b jar "$BASE/api/job" | grep -q '"succeeded"' && break; sleep 0.5; done
+          curl -fsS -b jar "$BASE/api/job" | grep -q '"succeeded"'
+      - name: Management command
+        run: |
+          gabo-server-admin version
+          sudo gabo-server-admin status
+          sudo gabo-server-admin update --force
+          systemctl is-active gabo-server-admin
+      - name: Sessions survive a restart
+        run: |
+          sudo systemctl restart gabo-server-admin
+          for i in $(seq 1 20); do curl -fsS -b jar "$BASE/api/status" >/dev/null 2>&1 && break; sleep 0.5; done
+          curl -fsS -b jar "$BASE/api/status" | grep -q '"authenticated": true'
+      - name: Update from the UI (systemd path unit)
+        run: |
+          CSRF="$(curl -fsS -b jar "$BASE/api/status" | python3 -c 'import json,sys; print(json.load(sys.stdin)["csrf"])')"
+          curl -fsS -b jar -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF" -d '{}' "$BASE/api/selfupdate"
+          for i in $(seq 1 90); do sudo grep -q '^== exit' /var/log/gabo-server-admin-update.log 2>/dev/null && break; sleep 1; done
+          sudo cat /var/log/gabo-server-admin-update.log
+          sudo grep -q '^== exit 0' /var/log/gabo-server-admin-update.log
+          sudo test ! -e /var/lib/gabo-server-admin/update-request
+          for i in $(seq 1 20); do curl -fsS -b jar "$BASE/api/selfupdate" >/dev/null 2>&1 && break; sleep 0.5; done
+          curl -fsS -b jar "$BASE/api/selfupdate" | grep -q '"done": true'
+      - name: Reinstall keeps the settings
+        run: |
+          sudo bash /opt/gabo-ubuntu-server-admin/install.sh --yes
+          sudo grep -q '^GSA_PORT=28100' /etc/gabo-server-admin.env
+          curl -fsS -b jar "$BASE/api/status" | grep -q '"authenticated": true'
+      - name: Log on failure
+        if: failure()
+        run: sudo journalctl -u gabo-server-admin -n 50 --no-pager || true
