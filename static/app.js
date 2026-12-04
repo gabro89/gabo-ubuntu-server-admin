@@ -1,34 +1,72 @@
 "use strict";
 
 const $ = (selector) => document.querySelector(selector);
-let csrfToken = "";
-let availablePackages = [];
-let currentJob = null;
-let pollTimer = null;
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/* everything the page shows, so a language switch can render it again */
+const state = {
+  csrf: "",
+  status: null,
+  services: null,
+  servicesError: "",
+  packages: null,        // null | "checking" | "unreadable" | [names]
+  update: null,          // null | "checking" | "fail" | check result from /api/update
+  job: null,
+  jobPoll: null,
+  selfUpdating: false,
+};
+
+class ApiError extends Error {
+  constructor(message, status, code) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
 
 async function request(path, options = {}) {
   const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
-  if (options.method && options.method !== "GET" && csrfToken) {
-    headers["X-CSRF-Token"] = csrfToken;
-  }
+  if (options.method && options.method !== "GET" && state.csrf) headers["X-CSRF-Token"] = state.csrf;
   const response = await fetch(path, { ...options, headers, credentials: "same-origin" });
   let data;
   try {
     data = await response.json();
   } catch {
-    throw new Error("The server returned an invalid response.");
+    throw new ApiError(t("bad_response"), response.status, "bad_response");
   }
   if (!response.ok) {
-    if (response.status === 401) showLogin();
-    throw new Error(data.error || `Request failed (${response.status}).`);
+    if (response.status === 401) {
+      if (data.lang && !hasStoredLang() && data.lang !== LANG) setLang(data.lang, false);
+      showLogin();
+    }
+    const key = data.code ? `err_${data.code}` : "";
+    const message = key && I18N.en[key] ? t(key) : data.error || t("request_failed", response.status);
+    throw new ApiError(message, response.status, data.code || "");
   }
   return data;
 }
 
+const post = (path, payload) => request(path, { method: "POST", body: JSON.stringify(payload || {}) });
+
+/* ------------------------------------------------------------------ language */
+function setLang(lang, persist) {
+  if (!I18N[lang]) return;
+  LANG = lang;
+  if (persist) storeLang(lang);
+  for (const button of document.querySelectorAll("[data-lang]")) {
+    button.classList.toggle("active", button.dataset.lang === LANG);
+    button.setAttribute("aria-pressed", String(button.dataset.lang === LANG));
+  }
+  applyI18n();
+  renderAll();
+}
+
+/* ------------------------------------------------------------------ views */
 function showLogin() {
-  clearInterval(pollTimer);
+  clearInterval(state.jobPoll);
   $("#dashboard").classList.add("hidden");
   $("#logout").classList.add("hidden");
+  $("#update-badge").classList.add("hidden");
   $("#login-view").classList.remove("hidden");
 }
 
@@ -42,60 +80,7 @@ function notify(text, isError = false) {
   const element = $("#notice");
   element.textContent = text;
   element.className = `message ${isError ? "error" : "success"}`;
-  element.classList.remove("hidden");
   window.setTimeout(() => element.classList.add("hidden"), 7000);
-}
-
-async function loadStatus() {
-  const status = await request("/api/status");
-  csrfToken = status.csrf;
-  $("#version").textContent = `Version ${status.version}`;
-  $("#host-name").textContent = status.host;
-  $("#system-notice").textContent = status.rebootRequired
-    ? "A system restart is recommended to finish updates."
-    : "System is running.";
-  showDashboard();
-  await Promise.all([loadServices(), loadJob()]);
-}
-
-async function loadServices() {
-  const body = $("#services");
-  body.innerHTML = '<tr><td colspan="4" class="muted">Loading services…</td></tr>';
-  try {
-    const services = await request("/api/services");
-    body.replaceChildren();
-    if (!services.length) {
-      body.innerHTML = '<tr><td colspan="4" class="muted">No systemd services were found.</td></tr>';
-      return;
-    }
-    for (const service of services) {
-      const row = document.createElement("tr");
-      const name = document.createElement("td");
-      name.innerHTML = `<strong>${escapeHtml(service.unit)}</strong><small>${escapeHtml(service.description)}</small>`;
-      const boot = document.createElement("td");
-      boot.innerHTML = `<span class="badge ${service.enabled ? "good" : "neutral"}">${service.enabled ? "Enabled" : "Disabled"}</span>`;
-      const state = document.createElement("td");
-      state.innerHTML = `<span class="badge ${service.active === "active" ? "good" : "neutral"}">${escapeHtml(service.active)}</span>`;
-      const actions = document.createElement("td");
-      actions.className = "service-actions";
-      const actionsForService = service.enabled
-        ? [["start", "Start"], ["restart", "Restart"], ["stop", "Stop"], ["disable", "Disable"]]
-        : [["enable", "Enable"], ["start", "Start"], ["restart", "Restart"], ["stop", "Stop"]];
-      for (const [action, label] of actionsForService) {
-        const button = document.createElement("button");
-        button.type = "button";
-        button.className = "button tiny secondary";
-        button.textContent = label;
-        button.disabled = service.protected;
-        button.addEventListener("click", () => runServiceAction(action, service.unit));
-        actions.append(button);
-      }
-      row.append(name, boot, state, actions);
-      body.append(row);
-    }
-  } catch (error) {
-    body.innerHTML = `<tr><td colspan="4" class="error">${escapeHtml(error.message)}</td></tr>`;
-  }
 }
 
 function escapeHtml(text) {
@@ -104,22 +89,145 @@ function escapeHtml(text) {
   })[char]);
 }
 
-async function runServiceAction(action, unit) {
-  if (!window.confirm(`${action[0].toUpperCase() + action.slice(1)} ${unit}?`)) return;
-  await startJob("/api/service", { action, unit }, `${action} ${unit}`);
+function renderAll() {
+  renderStatus();
+  renderServices();
+  renderPackages();
+  renderApp();
+  renderJob();
 }
 
-async function startJob(path, payload, title) {
+function renderStatus() {
+  const status = state.status;
+  if (!status) return;
+  $("#version").textContent = t("version", status.version);
+  $("#host-name").textContent = status.host;
+  $("#system-notice").textContent = status.rebootRequired ? t("reboot_required") : t("system_ok");
+}
+
+function renderServices() {
+  const body = $("#services");
+  if (state.servicesError) {
+    body.innerHTML = `<tr><td colspan="4" class="error">${escapeHtml(state.servicesError)}</td></tr>`;
+    return;
+  }
+  if (!state.services) {
+    body.innerHTML = `<tr><td colspan="4" class="muted">${escapeHtml(t("loading_services"))}</td></tr>`;
+    return;
+  }
+  if (!state.services.length) {
+    body.innerHTML = `<tr><td colspan="4" class="muted">${escapeHtml(t("no_services"))}</td></tr>`;
+    return;
+  }
+  body.replaceChildren();
+  for (const service of state.services) {
+    const row = document.createElement("tr");
+    const name = document.createElement("td");
+    name.innerHTML = `<strong>${escapeHtml(service.unit)}</strong><small>${escapeHtml(service.description)}</small>`;
+    const boot = document.createElement("td");
+    boot.innerHTML = `<span class="badge ${service.enabled ? "good" : "neutral"}">${escapeHtml(t(service.enabled ? "enabled" : "disabled"))}</span>`;
+    const active = document.createElement("td");
+    active.innerHTML = `<span class="badge ${service.active === "active" ? "good" : "neutral"}">${escapeHtml(service.active)}</span>`;
+    const actions = document.createElement("td");
+    actions.className = "service-actions";
+    const list = service.enabled ? ["start", "restart", "stop", "disable"] : ["enable", "start", "restart", "stop"];
+    for (const action of list) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "button tiny secondary";
+      button.textContent = t(`act_${action}`);
+      button.disabled = service.protected;
+      button.addEventListener("click", () => runServiceAction(action, service.unit));
+      actions.append(button);
+    }
+    row.append(name, boot, active, actions);
+    body.append(row);
+  }
+}
+
+function renderPackages() {
+  const packages = state.packages;
+  let text = t("pkg_hint");
+  if (packages === "checking") text = t("pkg_checking");
+  else if (packages === "unreadable") text = t("pkg_unreadable");
+  else if (Array.isArray(packages)) text = packages.length ? t("pkg_found", packages.length, packages.join(", ")) : t("pkg_none");
+  $("#package-status").textContent = text;
+  $("#upgrade").disabled = !Array.isArray(packages) || packages.length === 0;
+}
+
+function renderApp() {
+  const status = state.status;
+  if (!status) return;
+  const update = state.update;
+  const newer = update && typeof update === "object" && update.newer;
+  let text = t("app_hint", status.version);
+  if (!status.updateCheck) text = t("app_disabled");
+  else if (update === "checking") text = t("app_checking");
+  else if (update === "fail" || (update && update.enabled && !update.latest)) text = t("app_checkfail");
+  else if (newer) text = t("app_newer", update.latest, update.current);
+  else if (update && update.latest) text = t("app_uptodate", update.current);
+  $("#app-status").textContent = text;
+  $("#check-app").disabled = !status.updateCheck || update === "checking";
+  $("#update-app").disabled = !newer || !status.selfupdate || state.selfUpdating;
+  $("#update-app").classList.toggle("hidden", !status.selfupdate);
+  $("#app-manual").classList.toggle("hidden", Boolean(status.selfupdate) || !newer);
+  const changes = $("#app-changes");
+  changes.classList.toggle("hidden", !newer || !update.repo);
+  if (newer && update.repo) changes.href = `https://github.com/${update.repo}/blob/main/CHANGELOG.md`;
+  const badge = $("#update-badge");
+  badge.classList.toggle("hidden", !newer);
+  if (newer) badge.textContent = `⬆ ${t("upd_badge", `v${update.latest}`)}`;
+}
+
+function jobTitle(job) {
+  if (job.action === "service") return t("job_service", t(`act_${job.args[0]}`), job.args[1]);
+  return t(`job_${job.action.replaceAll("-", "_")}`);
+}
+
+function renderJob() {
+  const job = state.job;
+  if (!job || state.selfUpdating) return;
+  $("#job-card").classList.remove("hidden");
+  $("#job-title").textContent = jobTitle(job);
+  $("#job-badge").textContent = t(`st_${job.status}`);
+  $("#job-badge").className = `badge ${job.status === "succeeded" ? "good" : job.status === "failed" ? "bad" : ""}`;
+  $("#job-output").textContent = job.output || t(job.status === "running" ? "working" : "completed");
+}
+
+/* ------------------------------------------------------------------ data */
+async function loadStatus() {
+  const status = await request("/api/status");
+  state.csrf = status.csrf;
+  state.status = status;
+  if (!hasStoredLang() && status.lang && status.lang !== LANG) setLang(status.lang, false);
+  showDashboard();
+  renderStatus();
+  renderApp();
+  await Promise.all([loadServices(), loadJob(), checkAppUpdate(false)]);
+}
+
+async function loadServices() {
+  state.services = null;
+  state.servicesError = "";
+  renderServices();
   try {
-    const job = await request(path, { method: "POST", body: JSON.stringify(payload || {}) });
-    currentJob = job.id;
-    $("#job-title").textContent = title;
-    $("#job-card").classList.remove("hidden");
-    $("#job-badge").textContent = "Running";
-    $("#job-badge").className = "badge";
-    $("#job-output").textContent = "";
-    clearInterval(pollTimer);
-    pollTimer = window.setInterval(loadJob, 1500);
+    state.services = await request("/api/services");
+  } catch (error) {
+    state.servicesError = error.message;
+  }
+  renderServices();
+}
+
+async function runServiceAction(action, unit) {
+  if (!window.confirm(t("confirm_service", t(`act_${action}`), unit))) return;
+  await startJob("/api/service", { action, unit });
+}
+
+async function startJob(path, payload) {
+  try {
+    await post(path, payload);
+    clearInterval(state.jobPoll);
+    state.jobPoll = window.setInterval(loadJob, 1500);
     await loadJob();
   } catch (error) {
     notify(error.message, true);
@@ -129,50 +237,107 @@ async function startJob(path, payload, title) {
 async function loadJob() {
   const { job } = await request("/api/job");
   if (!job) return;
-  currentJob = job.id;
-  $("#job-card").classList.remove("hidden");
-  $("#job-title").textContent = job.action.replaceAll("-", " ");
-  $("#job-badge").textContent = job.status;
-  $("#job-badge").className = `badge ${job.status === "succeeded" ? "good" : job.status === "failed" ? "bad" : ""}`;
-  $("#job-output").textContent = job.output || (job.status === "running" ? "Working…" : "Completed.");
-  if (job.status !== "running") {
-    clearInterval(pollTimer);
-    if (job.action === "check-updates" && job.status === "succeeded") {
-      try {
-        availablePackages = JSON.parse(job.output).updates;
-        $("#package-status").textContent = availablePackages.length
-          ? `${availablePackages.length} package(s): ${availablePackages.join(", ")}`
-          : "Ubuntu reports no available package updates.";
-        $("#upgrade").disabled = availablePackages.length === 0;
-      } catch {
-        $("#package-status").textContent = "Could not read the package update list.";
-      }
-    }
-    if (job.action === "app-update-check" && job.status === "succeeded") {
-      try {
-        const result = JSON.parse(job.output);
-        $("#app-status").textContent = result.available
-          ? `Version ${result.latest} is available (installed: ${result.current}).`
-          : `Up to date (version ${result.current}).`;
-        $("#update-app").disabled = !result.available;
-      } catch {
-        $("#app-status").textContent = "Could not read the application version.";
-      }
-    }
-    if (job.status === "succeeded" && job.action === "service") await loadServices();
-    if (job.status === "succeeded" && ["upgrade", "app-update"].includes(job.action)) {
-      notify("Task completed. Refreshing system status.");
-      window.setTimeout(() => window.location.reload(), 2500);
-    }
-    if (job.status === "failed") notify("Task failed. See the task output below.", true);
+  const wasRunning = state.job && state.job.id === job.id && state.job.status === "running";
+  state.job = job;
+  renderJob();
+  if (job.status === "running") {
+    if (!state.jobPoll) state.jobPoll = window.setInterval(loadJob, 1500);
+    return;
   }
+  clearInterval(state.jobPoll);
+  state.jobPoll = null;
+  if (job.action === "check-updates" && job.status === "succeeded") {
+    try {
+      state.packages = JSON.parse(job.output).updates;
+    } catch {
+      state.packages = "unreadable";
+    }
+    renderPackages();
+  }
+  if (!wasRunning) return;   // the outcome below belongs to a task that just finished, not one found on page load
+  if (job.status === "succeeded" && job.action === "service") await loadServices();
+  if (job.status === "succeeded" && job.action === "upgrade") {
+    notify(t("task_done_reload"));
+    window.setTimeout(() => window.location.reload(), 2500);
+  }
+  if (job.status === "failed") notify(t("task_failed"), true);
 }
 
+async function checkAppUpdate(force) {
+  if (!state.status || !state.status.updateCheck) return;
+  if (force) {
+    state.update = "checking";
+    renderApp();
+  }
+  try {
+    state.update = await request(force ? "/api/update?force=1" : "/api/update");
+    if (typeof state.update.selfupdate === "boolean") state.status.selfupdate = state.update.selfupdate;
+  } catch {
+    state.update = force ? "fail" : null;
+  }
+  renderApp();
+}
+
+/* update from the UI: the server starts the root updater unit; we watch until the new version answers */
+async function selfUpdate() {
+  const update = state.update;
+  if (!update || !update.newer || !window.confirm(t("app_confirm", update.latest))) return;
+  const from = state.status.version;
+  let started;
+  try {
+    started = await post("/api/selfupdate");
+  } catch (error) {
+    notify(error.message, true);
+    return;
+  }
+  state.selfUpdating = true;
+  clearInterval(state.jobPoll);
+  renderApp();
+  const badge = $("#job-badge");
+  const output = $("#job-output");
+  $("#job-card").classList.remove("hidden");
+  $("#job-title").textContent = t("job_selfupdate");
+  badge.textContent = t("st_running");
+  badge.className = "badge";
+  output.textContent = t("upd_running", update.latest);
+  const finish = (ok, text, log) => {
+    state.selfUpdating = false;
+    badge.textContent = t(ok ? "st_succeeded" : "st_failed");
+    badge.className = `badge ${ok ? "good" : "bad"}`;
+    output.textContent = log ? `${text}\n\n${log}` : text;
+    renderApp();
+  };
+  for (let attempt = 0; attempt < 180; attempt += 1) {   // about 6 minutes
+    await sleep(2000);
+    let progress;
+    try {
+      progress = await request("/api/selfupdate");
+    } catch (error) {
+      if (error.status === 401) return;
+      output.textContent = `${t("upd_running", update.latest)}\n${t("upd_restarting")}`;
+      continue;
+    }
+    if (progress.version !== from) {
+      window.location.reload();
+      return;
+    }
+    if (progress.log) output.textContent = `${t("upd_running", update.latest)}\n\n${progress.log}`;
+    output.scrollTop = output.scrollHeight;
+    if (progress.done && !progress.pending && progress.logAt >= started.now - 1) {
+      if (progress.code !== 0) finish(false, t("upd_failed"), progress.log);
+      else finish(false, t("upd_nochange"), progress.log);
+      return;
+    }
+  }
+  finish(false, t("upd_timeout"), "");
+}
+
+/* ------------------------------------------------------------------ events */
 $("#login-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   $("#login-error").classList.add("hidden");
   try {
-    await request("/api/login", { method: "POST", body: JSON.stringify({ password: $("#password").value }) });
+    await post("/api/login", { password: $("#password").value });
     $("#password").value = "";
     await loadStatus();
   } catch (error) {
@@ -183,46 +348,36 @@ $("#login-form").addEventListener("submit", async (event) => {
 
 $("#logout").addEventListener("click", async () => {
   try {
-    await request("/api/logout", { method: "POST", body: "{}" });
-    csrfToken = "";
+    await post("/api/logout");
+    state.csrf = "";
     showLogin();
   } catch (error) {
     notify(error.message, true);
   }
 });
+
+for (const button of document.querySelectorAll("[data-lang]")) {
+  button.addEventListener("click", () => setLang(button.dataset.lang, true));
+}
 $("#refresh-services").addEventListener("click", loadServices);
 $("#reboot").addEventListener("click", () => {
-  if (window.confirm("Restart the entire server now? Active work and connections will be interrupted.")) {
-    startJob("/api/reboot", {}, "Restart server");
-  }
+  if (window.confirm(t("reboot_confirm"))) startJob("/api/reboot");
 });
 $("#check-updates").addEventListener("click", async () => {
-  $("#package-status").textContent = "Refreshing package indexes and checking for updates…";
-  await startJob("/api/check-updates", {}, "Check Ubuntu updates");
+  state.packages = "checking";
+  renderPackages();
+  await startJob("/api/check-updates");
 });
 $("#upgrade").addEventListener("click", () => {
-  if (window.confirm(`Install ${availablePackages.length} Ubuntu package update(s) now?`)) {
-    startJob("/api/upgrade", {}, "Install Ubuntu updates");
-  }
+  if (Array.isArray(state.packages) && window.confirm(t("pkg_confirm", state.packages.length))) startJob("/api/upgrade");
 });
-$("#check-app").addEventListener("click", async () => {
-  $("#app-status").textContent = "Checking GitHub…";
-  try {
-    const result = await request("/api/app-update");
-    $("#app-status").textContent = result.available
-      ? `Version ${result.latest} is available (installed: ${result.current}).`
-      : `Up to date (version ${result.current}).`;
-    $("#update-app").disabled = !result.available;
-  } catch (error) {
-    $("#app-status").textContent = error.message;
-  }
-});
-$("#update-app").addEventListener("click", () => {
-  if (window.confirm("Update Gabo Ubuntu Server Admin from the public GitHub repository?")) {
-    startJob("/api/app-update", {}, "Update application");
-  }
+$("#check-app").addEventListener("click", () => checkAppUpdate(true));
+$("#update-app").addEventListener("click", selfUpdate);
+$("#update-badge").addEventListener("click", () => {
+  $("#app-card").scrollIntoView({ behavior: "smooth", block: "center" });
 });
 
+setLang(LANG, false);
 loadStatus().catch((error) => {
-  if (error.message !== "Authentication required.") notify(error.message, true);
+  if (error.status !== 401) notify(error.message, true);
 });

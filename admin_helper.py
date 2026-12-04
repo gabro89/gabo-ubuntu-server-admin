@@ -8,7 +8,6 @@ import subprocess
 import sys
 
 APP_UNIT = "gabo-server-admin.service"
-APP_DIR = "/opt/gabo-ubuntu-server-admin"
 SERVICE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.@:-]{0,254}\.service$")
 
 
@@ -64,13 +63,6 @@ def check_package_updates():
     return {"updates": updates, "count": len(updates)}
 
 
-def app_update_check():
-    run(["/usr/bin/git", "-C", APP_DIR, "fetch", "--quiet", "origin", "main"], timeout=5 * 60)
-    current = run(["/usr/bin/cat", APP_DIR + "/VERSION"]).stdout.strip()
-    latest = run(["/usr/bin/git", "-C", APP_DIR, "show", "origin/main:VERSION"]).stdout.strip()
-    return {"current": current, "latest": latest, "available": current != latest}
-
-
 def dispatch(args):
     if args == ["services"]:
         return service_inventory()
@@ -83,10 +75,6 @@ def dispatch(args):
         ).stdout[-12000:]
     if args == ["reboot"]:
         return run(["/usr/bin/systemctl", "reboot"], timeout=30).stdout
-    if args == ["app-update-check"]:
-        return app_update_check()
-    if args == ["app-update"]:
-        return run(["/bin/bash", APP_DIR + "/gabo-server-admin.sh", "update"], timeout=30 * 60).stdout[-12000:]
     if len(args) == 3 and args[0] == "service":
         action, unit = args[1], checked_service(args[2])
         if action not in ("start", "stop", "restart", "enable", "disable"):

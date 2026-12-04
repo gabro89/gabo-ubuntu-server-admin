@@ -7,12 +7,15 @@ import http.cookies
 import http.server
 import json
 import os
+import re
 import secrets
 import socket
 import subprocess
+import sys
 import threading
 import time
 import urllib.parse
+import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -23,12 +26,23 @@ PORT = int(os.environ.get("GSA_PORT", "28100"))
 PASSWORD_HASH = os.environ.get("GSA_PASSWORD_HASH", "")
 HELPER = os.environ.get("GSA_HELPER_PATH", "/usr/local/libexec/gabo-server-admin-helper")
 COOKIE_SECURE = os.environ.get("GSA_COOKIE_SECURE", "1") != "0"
+LANG = os.environ.get("GSA_LANG", "en") if os.environ.get("GSA_LANG") in ("en", "hu") else "en"
+UPDATE_CHECK = os.environ.get("GSA_UPDATE_CHECK", "1").strip().lower() not in ("0", "no", "false", "off")
+REPO = os.environ.get("GSA_REPO", "gabro89/gabo-ubuntu-server-admin").strip()
+STATE_DIR = Path(os.environ.get("GSA_STATE_DIR", "/var/lib/gabo-server-admin"))
+SESSIONS_FILE = STATE_DIR / "sessions.json"
+UPD_REQUEST = STATE_DIR / "update-request"
+UPD_LOG = Path("/var/log/gabo-server-admin-update.log")
+UPD_PATH_UNIT = Path("/etc/systemd/system/gabo-server-admin-update.path")
 SESSION_SECONDS = 8 * 60 * 60
 MAX_BODY = 16 * 1024
+UPDATE_EVERY = 24 * 60 * 60
 STATIC_FILES = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/i18n.js": ("i18n.js", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
+    "/favicon.svg": ("favicon.svg", "image/svg+xml"),
 }
 
 SESSIONS = {}
@@ -37,6 +51,16 @@ LOGIN_FAILURES = {}
 LOGIN_LOCK = threading.Lock()
 JOB_LOCK = threading.Lock()
 JOB = None
+UPDATE_LOCK = threading.Lock()
+UPDATE = {"at": 0.0, "latest": None}
+
+
+class ApiError(Exception):
+    """An error the UI shows in the user's language: `code` is the translation key, `detail` optional raw text."""
+
+    def __init__(self, status, code, detail=""):
+        super().__init__(detail or code)
+        self.status, self.code, self.detail = status, code, detail
 
 
 def verify_password(password):
@@ -57,6 +81,36 @@ def password_hash(password, salt, iterations=310_000):
     return "pbkdf2_sha256:{}:{}:{}".format(iterations, salt.hex(), digest.hex())
 
 
+# --- sessions: only token hashes are kept, on disk too, so a restart (e.g. an update) does not sign users out
+def sessions_load():
+    try:
+        data = json.loads(SESSIONS_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    now = time.time()
+    with SESSIONS_LOCK:
+        for token_hash, item in data.items():
+            if (isinstance(item, dict) and re.fullmatch(r"[0-9a-f]{64}", token_hash)
+                    and isinstance(item.get("csrf"), str) and float(item.get("expires", 0)) > now):
+                SESSIONS[token_hash] = {"csrf": item["csrf"], "expires": float(item["expires"])}
+
+
+def sessions_save():
+    """Call with SESSIONS_LOCK held."""
+    if not STATE_DIR.is_dir() or not os.access(str(STATE_DIR), os.W_OK):
+        return
+    now = time.time()
+    data = {key: value for key, value in SESSIONS.items() if value["expires"] > now}
+    temp = SESSIONS_FILE.with_suffix(".tmp")
+    try:
+        fd = os.open(str(temp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(data, handle)
+        os.replace(str(temp), str(SESSIONS_FILE))
+    except OSError:
+        pass
+
+
 def helper_call(*args, timeout=45):
     result = subprocess.run(
         ["sudo", "-n", HELPER, *args],
@@ -75,11 +129,12 @@ def create_job(action, args=()):
     global JOB
     with JOB_LOCK:
         if JOB and JOB["status"] == "running":
-            raise RuntimeError("Another administrative task is already running.")
+            raise ApiError(409, "job_running")
         job_id = secrets.token_urlsafe(12)
         JOB = {
             "id": job_id,
             "action": action,
+            "args": list(args),
             "status": "running",
             "started": int(time.time()),
             "finished": None,
@@ -87,7 +142,6 @@ def create_job(action, args=()):
         }
 
     def run():
-        global JOB
         timeout = 2 * 60 * 60 if action == "upgrade" else 30 * 60
         try:
             output = helper_call(action, *args, timeout=timeout)
@@ -101,6 +155,87 @@ def create_job(action, args=()):
 
     threading.Thread(target=run, daemon=True, name="admin-" + action).start()
     return {"id": job_id, "status": "running"}
+
+
+# --- app updates: the version check needs no root; installing goes through the systemd .path unit
+def vtuple(version):
+    return tuple(int(part) for part in re.findall(r"\d+", version)[:4])
+
+
+def fetch_latest():
+    """The latest released version: the GitHub release API first, then the VERSION file on main."""
+    headers = {"User-Agent": "GaboServerAdmin/" + VERSION, "Cache-Control": "no-cache"}
+    try:
+        request = urllib.request.Request(
+            "https://api.github.com/repos/{}/releases/latest".format(REPO),
+            headers=dict(headers, Accept="application/vnd.github+json"),
+        )
+        with urllib.request.urlopen(request, timeout=6) as response:
+            latest = str(json.loads(response.read(1 << 20).decode("utf-8")).get("tag_name") or "").lstrip("vV")
+        if re.fullmatch(r"\d+(\.\d+){0,3}", latest):
+            return latest
+    except Exception:  # noqa: BLE001 – any network or API failure falls back to the VERSION file
+        pass
+    try:  # raw.githubusercontent.com caches for 5 minutes: the query string avoids that
+        request = urllib.request.Request(
+            "https://raw.githubusercontent.com/{}/main/VERSION?t={}".format(REPO, int(time.time())),
+            headers=headers,
+        )
+        with urllib.request.urlopen(request, timeout=6) as response:
+            latest = response.read(64).decode("utf-8", "replace").strip()
+        if re.fullmatch(r"\d+(\.\d+){0,3}", latest):
+            return latest
+    except Exception:  # noqa: BLE001
+        pass
+    return None
+
+
+def check_update(force=False):
+    """Asks GitHub once a day (every 15 minutes after a failure); force: a check the user asked for."""
+    if not UPDATE_CHECK or not REPO:
+        return {"enabled": False, "current": VERSION}
+    with UPDATE_LOCK:
+        age = time.time() - UPDATE["at"]
+        if (force and age > 5) or age > (UPDATE_EVERY if UPDATE["latest"] else 900):
+            latest = fetch_latest()
+            if latest:
+                UPDATE["latest"] = latest
+            UPDATE["at"] = time.time()
+        latest = UPDATE["latest"]
+    return {
+        "enabled": True,
+        "current": VERSION,
+        "latest": latest,
+        "repo": REPO,
+        "newer": bool(latest and vtuple(latest) > vtuple(VERSION)),
+        "selfupdate": self_update_ok(),
+    }
+
+
+def self_update_ok():
+    return UPDATE_CHECK and UPD_PATH_UNIT.is_file() and STATE_DIR.is_dir() and os.access(str(STATE_DIR), os.W_OK)
+
+
+def self_update_status():
+    log, at = "", 0.0
+    try:
+        with UPD_LOG.open("rb") as handle:
+            handle.seek(0, os.SEEK_END)
+            handle.seek(max(0, handle.tell() - 16384))
+            log = handle.read().decode("utf-8", "replace")
+            at = os.fstat(handle.fileno()).st_mtime
+    except OSError:
+        pass
+    match = re.search(r"^== exit (\d+)\s*$", log, re.M)
+    return {
+        "version": VERSION,
+        "pending": UPD_REQUEST.exists(),
+        "log": log,
+        "logAt": at,
+        "done": bool(match),
+        "code": int(match.group(1)) if match else None,
+        "now": time.time(),
+    }
 
 
 def login_delay(ip):
@@ -117,9 +252,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
     server_version = "GaboServerAdmin"
     sys_version = ""
 
-    def log_message(self, fmt, *args):
-        super().log_message(fmt, *args)
-
     def send_json(self, status, value, headers=None):
         data = json.dumps(value, ensure_ascii=True).encode("utf-8")
         self.send_response(status)
@@ -132,6 +264,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def send_error_json(self, error):
+        body = {"error": error.detail or error.code, "code": error.code}
+        if error.code == "auth_required":
+            body["lang"] = LANG
+        self.send_json(error.status, body)
+
     def _security_headers(self):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
@@ -143,16 +281,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
         try:
             length = int(self.headers.get("Content-Length", "0"))
         except ValueError:
-            raise ValueError("Invalid request length.")
+            raise ApiError(400, "bad_request", "Invalid request length.")
         if length < 0 or length > MAX_BODY:
-            raise ValueError("Request body is too large.")
+            raise ApiError(400, "bad_request", "Request body is too large.")
         raw = self.rfile.read(length)
         try:
             value = json.loads(raw.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError):
-            raise ValueError("Invalid JSON request.")
+            raise ApiError(400, "bad_request", "Invalid JSON request.")
         if not isinstance(value, dict):
-            raise ValueError("Expected a JSON object.")
+            raise ApiError(400, "bad_request", "Expected a JSON object.")
         return value
 
     def session(self):
@@ -170,8 +308,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
             session = SESSIONS.get(token_hash)
             if session and session["expires"] > now:
                 return token_hash, session
-            SESSIONS.pop(token_hash, None)
+            if SESSIONS.pop(token_hash, None):
+                sessions_save()
         return None
+
+    def require_session(self):
+        current = self.session()
+        if not current:
+            raise ApiError(401, "auth_required", "Authentication required.")
+        return current
 
     def _cookie(self, value, max_age):
         secure = "; Secure" if COOKIE_SECURE else ""
@@ -190,108 +335,116 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
+        try:
+            self.route_get(path, urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query))
+        except ApiError as error:
+            self.send_error_json(error)
+
+    def route_get(self, path, query):
         if path == "/api/status":
-            current = self.session()
-            if not current:
-                return self.send_json(401, {"error": "Authentication required."})
-            _, session = current
+            _, session = self.require_session()
             return self.send_json(200, {
                 "authenticated": True,
                 "csrf": session["csrf"],
                 "version": VERSION,
+                "lang": LANG,
                 "host": socket.gethostname(),
                 "rebootRequired": Path("/run/reboot-required").exists(),
+                "updateCheck": UPDATE_CHECK,
+                "selfupdate": self_update_ok(),
             })
+        self.require_session()
         if path == "/api/services":
-            if not self.session():
-                return self.send_json(401, {"error": "Authentication required."})
             try:
-                output = helper_call("services")
-                return self.send_json(200, json.loads(output))
+                return self.send_json(200, json.loads(helper_call("services")))
             except (RuntimeError, OSError, subprocess.TimeoutExpired, json.JSONDecodeError) as exc:
-                return self.send_json(502, {"error": str(exc)})
+                raise ApiError(502, "helper_failed", str(exc))
         if path == "/api/job":
-            if not self.session():
-                return self.send_json(401, {"error": "Authentication required."})
             with JOB_LOCK:
                 return self.send_json(200, {"job": JOB})
-        if path == "/api/app-update":
-            if not self.session():
-                return self.send_json(401, {"error": "Authentication required."})
-            try:
-                output = helper_call("app-update-check", timeout=5 * 60)
-                return self.send_json(200, json.loads(output))
-            except (RuntimeError, OSError, subprocess.TimeoutExpired, json.JSONDecodeError) as exc:
-                return self.send_json(502, {"error": str(exc)})
-        return self.send_json(404, {"error": "Not found."})
+        if path == "/api/update":
+            return self.send_json(200, check_update(query.get("force") == ["1"]))
+        if path == "/api/selfupdate":
+            return self.send_json(200, self_update_status())
+        raise ApiError(404, "not_found", "Not found.")
 
     def do_POST(self):
         path = urllib.parse.urlsplit(self.path).path
         try:
             data = self.read_json()
-        except ValueError as exc:
-            return self.send_json(400, {"error": str(exc)})
+            if path == "/api/login":
+                return self.login(data)
+            current = self.require_session()
+            if not hmac.compare_digest(self.headers.get("X-CSRF-Token", ""), current[1]["csrf"]):
+                raise ApiError(403, "bad_csrf", "Invalid request token.")
+            self.route_post(path, data, current)
+        except ApiError as error:
+            self.send_error_json(error)
 
-        if path == "/api/login":
-            ip = self.client_address[0]
-            wait = login_delay(ip)
-            if wait:
-                return self.send_json(429, {"error": "Too many attempts. Try again later."})
-            if not verify_password(str(data.get("password", ""))):
-                with LOGIN_LOCK:
-                    LOGIN_FAILURES.setdefault(ip, []).append(time.time())
-                time.sleep(0.25)
-                return self.send_json(403, {"error": "Incorrect password."})
+    def login(self, data):
+        ip = self.client_address[0]
+        if login_delay(ip):
+            raise ApiError(429, "too_many_attempts", "Too many attempts. Try again later.")
+        if not verify_password(str(data.get("password", ""))):
             with LOGIN_LOCK:
-                LOGIN_FAILURES.pop(ip, None)
-            token = secrets.token_urlsafe(32)
-            csrf = secrets.token_urlsafe(24)
-            token_hash = hashlib.sha256(token.encode()).hexdigest()
-            with SESSIONS_LOCK:
-                SESSIONS[token_hash] = {"csrf": csrf, "expires": time.time() + SESSION_SECONDS}
-            return self.send_json(200, {"authenticated": True}, {
-                "Set-Cookie": self._cookie(token, SESSION_SECONDS),
-            })
+                LOGIN_FAILURES.setdefault(ip, []).append(time.time())
+            time.sleep(0.25)
+            raise ApiError(403, "wrong_password", "Incorrect password.")
+        with LOGIN_LOCK:
+            LOGIN_FAILURES.pop(ip, None)
+        token = secrets.token_urlsafe(32)
+        csrf = secrets.token_urlsafe(24)
+        token_hash = hashlib.sha256(token.encode()).hexdigest()
+        with SESSIONS_LOCK:
+            SESSIONS[token_hash] = {"csrf": csrf, "expires": time.time() + SESSION_SECONDS}
+            sessions_save()
+        return self.send_json(200, {"authenticated": True}, {"Set-Cookie": self._cookie(token, SESSION_SECONDS)})
 
-        current = self.session()
-        if not current:
-            return self.send_json(401, {"error": "Authentication required."})
-        _, session = current
-        if not hmac.compare_digest(self.headers.get("X-CSRF-Token", ""), session["csrf"]):
-            return self.send_json(403, {"error": "Invalid request token."})
-        try:
-            if path == "/api/logout":
-                with SESSIONS_LOCK:
-                    SESSIONS.pop(current[0], None)
-                return self.send_json(200, {"ok": True}, {"Set-Cookie": self._cookie("", 0)})
-            if path == "/api/reboot":
-                return self.send_json(202, create_job("reboot"))
-            if path == "/api/upgrade":
-                return self.send_json(202, create_job("upgrade"))
-            if path == "/api/app-update":
-                return self.send_json(202, create_job("app-update"))
-            if path == "/api/check-updates":
-                return self.send_json(202, create_job("check-updates"))
-            if path == "/api/service":
-                action = str(data.get("action", ""))
-                unit = str(data.get("unit", ""))
-                if action not in {"start", "stop", "restart", "enable", "disable"}:
-                    return self.send_json(400, {"error": "Unsupported service action."})
-                if len(unit) > 256 or not unit.endswith(".service"):
-                    return self.send_json(400, {"error": "Invalid service unit."})
-                return self.send_json(202, create_job("service", (action, unit)))
-        except (RuntimeError, OSError, subprocess.TimeoutExpired) as exc:
-            return self.send_json(409, {"error": str(exc)})
-        return self.send_json(404, {"error": "Not found."})
+    def route_post(self, path, data, current):
+        if path == "/api/logout":
+            with SESSIONS_LOCK:
+                SESSIONS.pop(current[0], None)
+                sessions_save()
+            return self.send_json(200, {"ok": True}, {"Set-Cookie": self._cookie("", 0)})
+        if path in ("/api/reboot", "/api/upgrade", "/api/check-updates"):
+            return self.send_json(202, create_job(path.rsplit("/", 1)[1]))
+        if path == "/api/service":
+            action = str(data.get("action", ""))
+            unit = str(data.get("unit", ""))
+            if action not in {"start", "stop", "restart", "enable", "disable"}:
+                raise ApiError(400, "unsupported_action", "Unsupported service action.")
+            if len(unit) > 256 or not unit.endswith(".service"):
+                raise ApiError(400, "invalid_unit", "Invalid service unit.")
+            return self.send_json(202, create_job("service", (action, unit)))
+        if path == "/api/selfupdate":
+            if not self_update_ok():
+                raise ApiError(409, "selfupdate_off", "Updating from the UI is not enabled.")
+            try:
+                UPD_REQUEST.write_text("{}\n".format(int(time.time())), encoding="utf-8")
+            except OSError as exc:
+                raise ApiError(500, "selfupdate_off", str(exc))
+            return self.send_json(202, {"ok": True, "now": time.time()})
+        raise ApiError(404, "not_found", "Not found.")
 
 
 def main():
+    if "--hash-password" in sys.argv[1:]:
+        password = sys.stdin.readline().rstrip("\r\n")
+        if not password:
+            raise SystemExit("empty password")
+        print(password_hash(password, secrets.token_bytes(16)))
+        return
+    if "--version" in sys.argv[1:]:
+        print(VERSION)
+        return
     if not PASSWORD_HASH:
         raise SystemExit("GSA_PASSWORD_HASH is required. Install with install.sh to configure a password.")
     if not 1 <= PORT <= 65535:
         raise SystemExit("GSA_PORT must be between 1 and 65535.")
+    sessions_load()
     http.server.ThreadingHTTPServer.allow_reuse_address = True
     server = http.server.ThreadingHTTPServer((HOST, PORT), Handler)
+    server.daemon_threads = True
     print("Gabo Ubuntu Server Admin {} listening on {}:{}".format(VERSION, HOST, PORT), flush=True)
     try:
         server.serve_forever()

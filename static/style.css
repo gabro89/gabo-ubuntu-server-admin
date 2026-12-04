@@ -67,6 +67,7 @@ footer { padding: 4px 2px 18px; color: var(--muted); font-size: .76rem; }
 .hidden { display: none !important; }
 
 @media (max-width: 760px) {
+  .topbar { align-items: flex-start; }
   .shell { padding: 20px 14px; }
   .grid { grid-template-columns: 1fr; gap: 0; }
   .welcome, .section-heading { align-items: flex-start; }
@@ -74,3 +75,13 @@ footer { padding: 4px 2px 18px; color: var(--muted); font-size: .76rem; }
   .service-actions { min-width: 145px; }
   footer { align-items: flex-start; flex-direction: column; gap: 4px; }
 }
+
+.topbar-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
+.lang-switch { display: inline-flex; overflow: hidden; border: 1px solid var(--line); border-radius: 8px; }
+.lang-switch button { border: 0; padding: 7px 10px; background: var(--panel-soft); color: var(--muted); cursor: pointer; font-size: .78rem; font-weight: 700; }
+.lang-switch button + button { border-left: 1px solid var(--line); }
+.lang-switch button.active { background: #2764c4; color: var(--text); }
+.badge-button { border: 0; border-radius: 99px; padding: 6px 12px; background: #173c34; color: var(--green); cursor: pointer; font-size: .8rem; font-weight: 700; }
+.badge-button:hover { filter: brightness(1.15); }
+.link { align-self: center; color: var(--blue); font-size: .88rem; }
+.cmd { margin: 8px 0 0; padding: 9px 12px; border-radius: 8px; background: #0c111b; color: #c0cde0; font: .8rem/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; overflow-x: auto; }

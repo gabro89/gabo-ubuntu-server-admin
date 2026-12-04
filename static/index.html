@@ -5,25 +5,33 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark light">
   <title>Gabo Ubuntu Server Admin</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
   <main class="shell">
     <header class="topbar">
       <div>
-        <p class="eyebrow">SERVER CONTROL</p>
+        <p class="eyebrow" data-i18n="eyebrow_app">SERVER CONTROL</p>
         <h1>Gabo <span>Ubuntu</span> Admin</h1>
       </div>
-      <button id="logout" class="button secondary hidden" type="button">Sign out</button>
+      <div class="topbar-actions">
+        <button id="update-badge" class="badge-button hidden" type="button"></button>
+        <div class="lang-switch" role="group" data-i18n-title="language">
+          <button type="button" data-lang="hu">HU</button>
+          <button type="button" data-lang="en">EN</button>
+        </div>
+        <button id="logout" class="button secondary hidden" type="button" data-i18n="sign_out">Sign out</button>
+      </div>
     </header>
 
     <section id="login-view" class="card login-card">
-      <h2>Sign in</h2>
-      <p class="muted">Use your server admin password to continue.</p>
+      <h2 data-i18n="login_title">Sign in</h2>
+      <p class="muted" data-i18n="login_hint">Use your server admin password to continue.</p>
       <form id="login-form">
-        <label for="password">Password</label>
+        <label for="password" data-i18n="password">Password</label>
         <input id="password" name="password" type="password" autocomplete="current-password" required autofocus>
-        <button class="button primary full" type="submit">Continue</button>
+        <button class="button primary full" type="submit" data-i18n="login_btn">Continue</button>
       </form>
       <p id="login-error" class="message error hidden" role="alert"></p>
     </section>
@@ -31,62 +39,71 @@
     <div id="dashboard" class="hidden">
       <section class="welcome">
         <div>
-          <p class="eyebrow">CONNECTED HOST</p>
+          <p class="eyebrow" data-i18n="connected_host">CONNECTED HOST</p>
           <h2 id="host-name">Ubuntu server</h2>
-          <p id="system-notice" class="muted">Loading system status…</p>
+          <p id="system-notice" class="muted" data-i18n="loading_status">Loading system status…</p>
         </div>
-        <button id="reboot" class="button danger" type="button">Restart server</button>
+        <button id="reboot" class="button danger" type="button" data-i18n="reboot_btn">Restart server</button>
       </section>
 
       <section class="card">
         <div class="section-heading">
           <div>
             <p class="eyebrow">SYSTEMD</p>
-            <h2>Services</h2>
-            <p class="muted">Services marked “Enabled” are configured to start at boot.</p>
+            <h2 data-i18n="services_title">Services</h2>
+            <p class="muted" data-i18n="services_hint">Services marked “Enabled” are configured to start at boot.</p>
           </div>
-          <button id="refresh-services" class="button secondary" type="button">Refresh</button>
+          <button id="refresh-services" class="button secondary" type="button" data-i18n="refresh">Refresh</button>
         </div>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>Service</th><th>Boot</th><th>Status</th><th>Actions</th></tr></thead>
-            <tbody id="services"><tr><td colspan="4" class="muted">Loading services…</td></tr></tbody>
+            <thead><tr>
+              <th data-i18n="col_service">Service</th><th data-i18n="col_boot">Boot</th>
+              <th data-i18n="col_status">Status</th><th data-i18n="col_actions">Actions</th>
+            </tr></thead>
+            <tbody id="services"><tr><td colspan="4" class="muted" data-i18n="loading_services">Loading services…</td></tr></tbody>
           </table>
         </div>
       </section>
 
       <section class="grid">
         <article class="card">
-          <p class="eyebrow">UBUNTU PACKAGES</p>
-          <h2>System updates</h2>
-          <p id="package-status" class="muted">Check Ubuntu repositories for available updates.</p>
+          <p class="eyebrow" data-i18n="pkg_eyebrow">UBUNTU PACKAGES</p>
+          <h2 data-i18n="pkg_title">System updates</h2>
+          <p id="package-status" class="muted" data-i18n="pkg_hint">Check Ubuntu repositories for available updates.</p>
           <div class="actions">
-            <button id="check-updates" class="button secondary" type="button">Check for updates</button>
-            <button id="upgrade" class="button primary" type="button" disabled>Install updates</button>
+            <button id="check-updates" class="button secondary" type="button" data-i18n="pkg_check">Check for updates</button>
+            <button id="upgrade" class="button primary" type="button" disabled data-i18n="pkg_install">Install updates</button>
           </div>
         </article>
-        <article class="card">
+        <article class="card" id="app-card">
           <p class="eyebrow">GABO SERVER ADMIN</p>
-          <h2>Application update</h2>
-          <p id="app-status" class="muted">Check GitHub for a newer application version.</p>
+          <h2 data-i18n="app_title">Application update</h2>
+          <p id="app-status" class="muted"></p>
+          <div id="app-manual" class="hidden">
+            <p class="muted" data-i18n="app_noself">Updating from the UI is not enabled. On the server run:</p>
+            <pre class="cmd">sudo gabo-server-admin update</pre>
+          </div>
           <div class="actions">
-            <button id="check-app" class="button secondary" type="button">Check version</button>
-            <button id="update-app" class="button primary" type="button" disabled>Update app</button>
+            <button id="check-app" class="button secondary" type="button" data-i18n="app_check">Check for updates</button>
+            <button id="update-app" class="button primary" type="button" disabled data-i18n="app_update">Update now</button>
+            <a id="app-changes" class="link hidden" target="_blank" rel="noopener" data-i18n="app_changes">What's new</a>
           </div>
         </article>
       </section>
 
       <section id="job-card" class="card hidden" aria-live="polite">
         <div class="section-heading">
-          <div><p class="eyebrow">ADMIN TASK</p><h2 id="job-title">Working…</h2></div>
-          <span id="job-badge" class="badge">Running</span>
+          <div><p class="eyebrow" data-i18n="job_eyebrow">ADMIN TASK</p><h2 id="job-title" data-i18n="working">Working…</h2></div>
+          <span id="job-badge" class="badge" data-i18n="st_running">Running</span>
         </div>
         <pre id="job-output" class="output"></pre>
       </section>
       <p id="notice" class="message hidden" role="status"></p>
     </div>
-    <footer><span id="version"></span><span>Use only on a trusted network or behind HTTPS.</span></footer>
+    <footer><span id="version"></span><span data-i18n="footer_note">Use only on a trusted network or behind HTTPS.</span></footer>
   </main>
+  <script src="/i18n.js" defer></script>
   <script src="/app.js" defer></script>
 </body>
 </html>
