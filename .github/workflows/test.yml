@@ -84,6 +84,36 @@ jobs:
           curl -fsS "${H[@]}" -d '{"action":"restart","unit":"cron.service"}' "$BASE/api/service"
           for i in $(seq 1 20); do curl -fsS -b jar "$BASE/api/job" | grep -q '"succeeded"' && break; sleep 0.5; done
           curl -fsS -b jar "$BASE/api/job" | grep -q '"succeeded"'
+      - name: Docker containers
+        run: |
+          docker run -d --name gsa-web -p 28181:80 nginx:alpine
+          docker create --name gsa-idle alpine true
+          CSRF="$(curl -fsS -b jar "$BASE/api/status" | python3 -c 'import json,sys; print(json.load(sys.stdin)["csrf"])')"
+          H=(-b jar -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF")
+          curl -fsS -b jar "$BASE/api/containers" > containers.json
+          python3 - <<'PY'
+          import json
+          answer = json.load(open("containers.json"))
+          print(answer)
+          assert answer["available"] and answer["running"], answer
+          by_name = {item["name"]: item for item in answer["containers"]}
+          web = by_name["gsa-web"]
+          assert web["state"] == "running" and web["stats"] and web["restart"] == "no", web
+          assert any(port["port"] == 28181 and port["web"] == "http" for port in web["ports"]), web["ports"]
+          assert by_name["gsa-idle"]["state"] == "created", by_name["gsa-idle"]
+          PY
+          curl -fsS -b jar "$BASE/api/container-logs?name=gsa-web" | python3 -c 'import json,sys; log = json.load(sys.stdin)["log"]; print(log[-300:]); assert "nginx" in log and not log.startswith(chr(34))'
+          curl -sS -o /dev/null -w '%{http_code}' -b jar "$BASE/api/container-logs?name=--help" | grep -q 400
+          curl -sS -o /dev/null -w '%{http_code}' -b jar "$BASE/api/container-logs?name=nope" | grep -q 502
+          curl -fsS "${H[@]}" -d '{"action":"stop","name":"gsa-web"}' "$BASE/api/container"
+          for i in $(seq 1 40); do curl -fsS -b jar "$BASE/api/job" | grep -q '"succeeded"' && break; sleep 0.5; done
+          curl -fsS -b jar "$BASE/api/job" | grep -q '"succeeded"'
+          test "$(docker inspect -f '{{.State.Running}}' gsa-web)" = false
+          curl -sS -o /dev/null -w '%{http_code}' "${H[@]}" -d '{"action":"rm","name":"gsa-web"}' "$BASE/api/container" | grep -q 400
+          curl -fsS "${H[@]}" -d '{"action":"start","name":"gsa-nope"}' "$BASE/api/container"
+          for i in $(seq 1 20); do curl -fsS -b jar "$BASE/api/job" | grep -q '"failed"' && break; sleep 0.5; done
+          curl -fsS -b jar "$BASE/api/job" | grep -q 'Unknown container'
+          docker rm -f gsa-web gsa-idle
       - name: Management command
         run: |
           gabo-server-admin version

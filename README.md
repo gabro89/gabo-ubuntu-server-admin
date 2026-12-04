@@ -96,6 +96,8 @@ Commands that need root ask for sudo by themselves. Settings are stored in `/etc
 
 - **System status** card: CPU use and load, memory, swap, uptime, temperature, and how full each disk is
   (yellow above 80 %, red above 90 %). It refreshes every 10 seconds while the page is open.
+- **Docker containers** (shown when Docker is installed): state and health, CPU and memory, published ports with
+  links, restart policy, grouped by Compose project. Start, stop, restart, and the container's log.
 - **Ports**: which program listens on which TCP port, whether it can be reached from the network or only on the
   server, and a link to open the web pages (the services list shows the same links, like `↗ :8096`).
 - Lists systemd services in two folding groups: **installed programs** (software installed after the base system,
@@ -118,7 +120,8 @@ This application performs privileged system administration, so:
 
 - The web process runs as the dedicated unprivileged `gabo-server-admin` user.
 - A root-owned helper (`/usr/local/libexec/gabo-server-admin-helper`, called through one sudo rule) accepts only
-  fixed operations: listing services and listening ports, acting on a named, existing systemd service, running `apt-get` updates and rebooting.
+  fixed operations: listing services, listening ports and Docker containers, acting on a named, existing systemd
+  service or container, running `apt-get` updates and rebooting.
   It does not expose a shell or arbitrary command execution.
 - App updates go through the systemd path unit described above, not through the helper.
 

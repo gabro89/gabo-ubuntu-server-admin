@@ -173,3 +173,16 @@ tr.failed td:first-child { box-shadow: inset 3px 0 0 var(--red); }
 @media (max-width: 760px) {
   .disk-numbers { margin-left: 0; width: 100%; }
 }
+
+/* Docker containers */
+.containers-table { min-width: 860px; }
+.containers-table th:nth-child(1) { width: 28%; }
+.containers-table th:nth-child(2) { width: 22%; }
+.containers-table th:nth-child(3) { width: 12%; }
+.containers-table th:nth-child(4) { width: 16%; }
+.containers-table td:first-child { min-width: 0; }
+.containers-table td small { max-width: 100%; }
+.containers-table td:nth-child(2) small { margin-top: 4px; }
+.containers-table .usage { font-variant-numeric: tabular-nums; }
+.group-row td { padding: 14px 10px 6px; border-top: 1px solid var(--line); color: var(--blue); font-size: .75rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+.port-chip { display: inline-flex; align-items: center; border: 1px solid var(--line); border-radius: 99px; padding: 0 8px; color: var(--muted); font-size: .72rem; white-space: nowrap; }

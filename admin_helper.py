@@ -10,12 +10,21 @@ import sys
 APP_UNIT = "gabo-server-admin.service"
 LOG_LINES = 200
 SERVICE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.@:-]{0,254}\.service$")
+CONTAINER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,254}$")
+DOCKER_PATHS = ("/usr/bin/docker", "/usr/local/bin/docker", "/snap/bin/docker")
+CONTAINER_ACTIONS = ("start", "stop", "restart")
+SIZE_UNITS = {
+    "b": 1, "kb": 1000, "mb": 1000 ** 2, "gb": 1000 ** 3, "tb": 1000 ** 4,
+    "kib": 1024, "mib": 1024 ** 2, "gib": 1024 ** 3, "tib": 1024 ** 4,
+}
 
 
 def run(command, timeout=120):
     env = os.environ.copy()
     env.update({"LC_ALL": "C", "DEBIAN_FRONTEND": "noninteractive", "NEEDRESTART_MODE": "a"})
-    result = subprocess.run(command, capture_output=True, text=True, timeout=timeout, check=False, env=env)
+    result = subprocess.run(
+        command, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, check=False, env=env,
+    )
     if result.returncode:
         message = result.stderr.strip() or result.stdout.strip() or "Command failed."
         raise RuntimeError(message[-3000:])
@@ -133,11 +142,175 @@ def listening_ports():
     return parse_listening(run(["/usr/bin/ss", "-H", "-ltnp"], timeout=30).stdout)
 
 
+# ------------------------------------------------------------------ Docker
+def docker_binary():
+    for path in DOCKER_PATHS:
+        if os.access(path, os.X_OK):
+            return path
+    return ""
+
+
+def parse_labels(text):
+    labels = {}
+    for item in (text or "").split(","):
+        key, sep, value = item.partition("=")
+        if sep:
+            labels[key.strip()] = value.strip()
+    return labels
+
+
+PUBLISHED_RE = re.compile(r"^(?:(.*):)?(\d+)(?:-(\d+))?->(\d+)(?:-(\d+))?/(\w+)$")
+
+
+def parse_published(text):
+    """Published ports from `docker ps` ("0.0.0.0:8096->8096/tcp, :::8096->8096/tcp, 1900/udp"), one per host port."""
+    found = {}
+    for item in (text or "").split(","):
+        match = PUBLISHED_RE.match(item.strip())
+        if not match:
+            continue   # exposed but not published
+        host, first, last, target, _, proto = match.groups()
+        host = (host or "*").strip("[]")
+        host = "*" if host in ("", "0.0.0.0", "::") else host
+        first, last, target = int(first), int(last or first), int(target)
+        for offset, port in enumerate(range(first, min(last, first + 20) + 1)):
+            entry = found.setdefault((port, proto), {"port": port, "target": target + offset, "proto": proto, "addresses": []})
+            if host not in entry["addresses"]:
+                entry["addresses"].append(host)
+    return sorted(found.values(), key=lambda entry: (entry["port"], entry["proto"]))
+
+
+def parse_size(text):
+    match = re.match(r"^\s*([\d.]+)\s*([A-Za-z]+)", text or "")
+    if not match:
+        return 0
+    return int(float(match.group(1)) * SIZE_UNITS.get(match.group(2).lower(), 1))
+
+
+def parse_percent(text):
+    try:
+        return round(float((text or "").strip().rstrip("%")), 2)
+    except ValueError:
+        return None
+
+
+def parse_stats(text):
+    """{container id prefix: {cpu, memory, memPercent}} from `docker stats --no-stream --format '{{json .}}'`."""
+    stats = {}
+    for line in text.splitlines():
+        try:
+            item = json.loads(line)
+        except ValueError:
+            continue
+        stats[item.get("ID", "")[:12]] = {
+            "cpu": parse_percent(item.get("CPUPerc")),
+            "memory": parse_size((item.get("MemUsage") or "").split("/")[0]),
+            "memPercent": parse_percent(item.get("MemPerc")),
+        }
+    return stats
+
+
+def parse_containers(ps_text, stats=None, policies=None):
+    stats = stats or {}
+    policies = policies or {}
+    containers = []
+    for line in ps_text.splitlines():
+        try:
+            item = json.loads(line)
+        except ValueError:
+            continue
+        status = item.get("Status", "")
+        exit_code = re.match(r"^Exited \((-?\d+)\)", status)
+        health = re.search(r"\((healthy|unhealthy|health: starting)\)", status)
+        short_id = item.get("ID", "")[:12]
+        labels = parse_labels(item.get("Labels"))
+        containers.append({
+            "id": short_id,
+            "name": item.get("Names", "").split(",")[0],
+            "image": item.get("Image", ""),
+            "state": item.get("State", ""),
+            "status": status,
+            "exitCode": int(exit_code.group(1)) if exit_code else None,
+            "health": health.group(1).replace("health: ", "") if health else "",
+            "project": labels.get("com.docker.compose.project", ""),
+            "ports": parse_published(item.get("Ports")),
+            "restart": policies.get(short_id, ""),
+            "stats": stats.get(short_id),
+        })
+    return sorted(containers, key=lambda entry: (entry["project"] == "", entry["project"], entry["name"]))
+
+
+def containers():
+    docker = docker_binary()
+    if not docker:
+        return {"available": False}
+    try:
+        listing = run([docker, "ps", "-a", "--no-trunc", "--format", "{{json .}}"], timeout=30).stdout
+    except (RuntimeError, subprocess.TimeoutExpired) as exc:
+        return {"available": True, "running": False, "error": str(exc)[-500:]}
+    items = []
+    for line in listing.splitlines():
+        try:
+            items.append(json.loads(line))
+        except ValueError:
+            continue
+    ids = [item.get("ID", "") for item in items if item.get("ID")]
+    policies, stats = {}, {}
+    if ids:
+        try:
+            inspect = run([docker, "inspect", "--format", "{{.Id}} {{.HostConfig.RestartPolicy.Name}}", *ids], timeout=30)
+            for line in inspect.stdout.splitlines():
+                full_id, _, policy = line.partition(" ")
+                policies[full_id[:12]] = policy.strip()
+        except (RuntimeError, subprocess.TimeoutExpired):
+            pass
+    if any(item.get("State") == "running" for item in items):
+        try:
+            stats = parse_stats(run([docker, "stats", "--no-stream", "--no-trunc", "--format", "{{json .}}"], timeout=45).stdout)
+        except (RuntimeError, subprocess.TimeoutExpired):
+            pass   # the list still shows without CPU and memory
+    return {"available": True, "running": True, "containers": parse_containers(listing, stats, policies)}
+
+
+def known_container(name):
+    docker = docker_binary()
+    if not docker:
+        raise ValueError("Docker is not installed.")
+    if not CONTAINER_RE.fullmatch(name):
+        raise ValueError("Invalid container name.")
+    names = run([docker, "ps", "-a", "--format", "{{.Names}}"], timeout=30).stdout.split()
+    if name not in names:
+        raise ValueError("Unknown container.")
+    return docker, name
+
+
+def container_logs(name):
+    """The last lines of a container's output; Docker writes the container's stderr to its own stderr, so both are merged."""
+    docker, name = known_container(name)
+    result = subprocess.run(
+        [docker, "logs", "--tail", str(LOG_LINES), "--timestamps", name],
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
+        timeout=60, check=False,
+    )
+    if result.returncode:
+        raise RuntimeError(result.stdout.strip()[-3000:] or "docker logs failed.")
+    return result.stdout[-80000:]
+
+
 def dispatch(args):
     if args == ["services"]:
         return service_inventory()
     if args == ["ports"]:
         return listening_ports()
+    if args == ["containers"]:
+        return containers()
+    if len(args) == 2 and args[0] == "container-logs":
+        return container_logs(args[1])
+    if len(args) == 3 and args[0] == "container":
+        if args[1] not in CONTAINER_ACTIONS:
+            raise ValueError("Unsupported container action.")
+        docker, name = known_container(args[2])
+        return run([docker, args[1], name], timeout=5 * 60).stdout
     if args == ["check-updates"]:
         return check_package_updates()
     if args == ["upgrade"]:

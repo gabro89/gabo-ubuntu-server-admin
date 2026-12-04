@@ -21,6 +21,8 @@ const state = {
   systemPoll: null,
   ports: null,           // /api/ports answer
   portsError: "",
+  containers: null,      // /api/containers answer
+  containersError: "",
 };
 const SYSTEM_REFRESH_MS = 10000;
 
@@ -103,6 +105,7 @@ function renderAll() {
   renderStatus();
   renderSystem();
   renderServices();
+  renderContainers();
   renderPorts();
   renderPackages();
   renderApp();
@@ -343,7 +346,7 @@ function serviceRows(service) {
   logs.type = "button";
   logs.className = `button tiny ${failed ? "danger" : "secondary"}`;
   logs.textContent = t("act_logs");
-  logs.addEventListener("click", () => openLogs(service.unit));
+  logs.addEventListener("click", () => openLogs(service.unit, `/api/logs?unit=${encodeURIComponent(service.unit)}`));
   actions.append(logs);
   row.append(name, version, boot, active, actionsCell);
   return [row, infoRow];
@@ -480,6 +483,18 @@ function webLinks(unit) {
     .map(([port, url]) => openLink(url, `↗ :${port.port}`));
 }
 
+/* the service behind a port; for Docker's port forwarder, the container that published it */
+function programDetail(port) {
+  const container = port.process === "docker-proxy" ? containerOfPort(port.port) : null;
+  if (container) return `<small>🐳 ${escapeHtml(container.name)}</small>`;
+  return port.unit ? `<small>${escapeHtml(port.unit)}</small>` : "";
+}
+
+function containerOfPort(number) {
+  const list = state.containers && state.containers.containers;
+  return (list || []).find((container) => container.ports.some((port) => port.port === number && port.proto === "tcp")) || null;
+}
+
 function reachText(port) {
   if (port.scope === "all") return t("ports_all");
   if (port.scope === "local") return t("ports_local");
@@ -512,7 +527,7 @@ function renderPorts() {
     const scopeClass = port.scope === "all" ? "good" : port.scope === "local" ? "neutral" : "";
     row.innerHTML = `<td><code>${port.port}</code></td>
       <td><span class="badge ${scopeClass}" title="${escapeHtml(port.addresses.join(", "))}">${escapeHtml(reachText(port))}</span></td>
-      <td><strong>${escapeHtml(port.process || "—")}</strong>${port.unit ? `<small>${escapeHtml(port.unit)}</small>` : ""}</td>`;
+      <td><strong>${escapeHtml(port.process || "—")}</strong>${programDetail(port)}</td>`;
     const action = document.createElement("td");
     const url = portUrl(port);
     if (url) action.append(openLink(url, `↗ ${t("ports_open")}`));
@@ -537,22 +552,158 @@ async function loadPorts() {
   renderServices();   // the ↗ links in the service rows
 }
 
+/* ------------------------------------------------------------------ Docker containers */
+/* `docker stop` ends a container with 0, 137 or 143 (signals); other exit codes mean the program failed */
+const NORMAL_EXIT = new Set([0, 130, 137, 143]);
+const containerFailed = (item) => item.state === "exited" && item.exitCode != null && !NORMAL_EXIT.has(item.exitCode);
+
+function containerState(item) {
+  if (containerFailed(item)) return ["bad", t("ct_failed", item.exitCode)];
+  if (item.state === "running" && item.health === "unhealthy") return ["bad", t("ct_unhealthy")];
+  if (item.state === "running") return ["good", t("ct_running")];
+  if (item.state === "restarting") return ["warn", t("ct_restarting")];
+  if (["paused", "created"].includes(item.state)) return ["neutral", t(`ct_${item.state}`)];
+  return ["neutral", t("ct_stopped")];
+}
+
+function renderContainers() {
+  const card = $("#containers-card");
+  const answer = state.containers;
+  const target = $("#containers");
+  // without Docker on the server the card is not shown at all
+  card.classList.toggle("hidden", !state.containersError && (!answer || !answer.available));
+  $("#ct-summary").textContent = "";
+  if (state.containersError) {
+    target.innerHTML = `<p class="error">${escapeHtml(state.containersError)}</p>`;
+    return;
+  }
+  if (!answer || !answer.available) return;
+  if (!answer.running) {
+    target.innerHTML = `<p class="error">${escapeHtml(t("ct_not_running"))}</p>`;
+    return;
+  }
+  const list = answer.containers || [];
+  if (!list.length) {
+    target.innerHTML = `<p class="muted">${escapeHtml(t("ct_none"))}</p>`;
+    return;
+  }
+  $("#ct-summary").textContent = t("ct_summary", list.filter((item) => item.state === "running").length, list.length);
+  const wrap = document.createElement("div");
+  wrap.className = "table-wrap";
+  const table = document.createElement("table");
+  table.className = "containers-table";
+  table.innerHTML = `<thead><tr><th>${escapeHtml(t("ct_col_container"))}</th><th>${escapeHtml(t("ct_col_state"))}</th>
+    <th>${escapeHtml(t("ct_col_usage"))}</th><th>${escapeHtml(t("ct_col_ports"))}</th><th>${escapeHtml(t("col_actions"))}</th></tr></thead>`;
+  const body = document.createElement("tbody");
+  const grouped = list.some((item) => item.project);
+  let project = null;
+  for (const item of list) {
+    if (grouped && item.project !== project) {
+      project = item.project;
+      const head = document.createElement("tr");
+      head.className = "group-row";
+      head.innerHTML = `<td colspan="5">${escapeHtml(project ? t("ct_project", project) : t("ct_standalone"))}</td>`;
+      body.append(head);
+    }
+    body.append(containerRow(item));
+  }
+  table.append(body);
+  wrap.append(table);
+  target.replaceChildren(wrap);
+}
+
+function portChip(port) {
+  const url = portUrl(port);
+  const label = `${url ? "↗ " : ""}:${port.port}${port.proto === "tcp" ? "" : `/${port.proto}`}`;
+  const chip = url ? openLink(url, label) : document.createElement("span");
+  if (!url) {
+    chip.className = "port-chip";
+    chip.textContent = label;
+  }
+  chip.title = `${t("ct_port_title", port.port, port.target)}${url ? `\n${url}` : ""}`;
+  return chip;
+}
+
+function containerRow(item) {
+  const row = document.createElement("tr");
+  const [stateClass, stateText] = containerState(item);
+  if (stateClass === "bad") row.classList.add("failed");
+  const restart = item.restart ? t(`ct_restart_${item.restart.replaceAll("-", "_")}`) : "";
+  const stats = item.stats;
+  const usage = stats && item.state === "running"
+    ? `<span class="usage">${stats.cpu == null ? "—" : `${number(stats.cpu)} %`}</span><small>${stats.memory ? bytes(stats.memory) : "—"}</small>`
+    : '<span class="muted">—</span>';
+  row.innerHTML = `<td><div class="svc-name"><strong title="${escapeHtml(item.name)}">${escapeHtml(item.name)}</strong></div>
+      <small title="${escapeHtml(item.image)}">${escapeHtml(item.image)}</small></td>
+    <td><span class="badge ${stateClass}">${escapeHtml(stateText)}</span>
+      <small title="${escapeHtml(restart)}">${escapeHtml(item.status)}${item.restart && item.restart !== "no" ? " · ↻" : ""}</small></td>
+    <td>${usage}</td>`;
+  const ports = document.createElement("td");
+  if (item.ports.length) {
+    const chips = document.createElement("div");
+    chips.className = "svc-links";
+    chips.append(...item.ports.map(portChip));
+    ports.append(chips);
+  } else {
+    ports.innerHTML = '<span class="muted">—</span>';
+  }
+
+  const actionsCell = document.createElement("td");
+  const actions = document.createElement("div");
+  actions.className = "service-actions";
+  actionsCell.append(actions);
+  const running = ["running", "restarting", "paused"].includes(item.state);
+  for (const action of running ? ["restart", "stop"] : ["start"]) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "button tiny secondary";
+    button.textContent = t(`act_${action}`);
+    button.addEventListener("click", () => runContainerAction(action, item.name));
+    actions.append(button);
+  }
+  const logs = document.createElement("button");
+  logs.type = "button";
+  logs.className = `button tiny ${stateClass === "bad" ? "danger" : "secondary"}`;
+  logs.textContent = t("act_logs");
+  logs.addEventListener("click", () => openLogs(`🐳 ${item.name}`, `/api/container-logs?name=${encodeURIComponent(item.name)}`));
+  actions.append(logs);
+  row.append(ports, actionsCell);
+  return row;
+}
+
+async function loadContainers() {
+  state.containersError = "";
+  try {
+    state.containers = await request("/api/containers");
+  } catch (error) {
+    if (error.status === 401) return;
+    state.containersError = error.message;
+  }
+  renderContainers();
+  renderPorts();   // docker-proxy rows show the container name
+}
+
+async function runContainerAction(action, name) {
+  if (!window.confirm(t("confirm_container", t(`act_${action}`), name))) return;
+  await startJob("/api/container", { action, name });
+}
+
 /* ------------------------------------------------------------------ service log */
-async function openLogs(unit) {
+async function openLogs(title, path) {
   const dialog = $("#log-dialog");
-  dialog.dataset.unit = unit;
-  $("#log-title").textContent = unit;
+  dialog.dataset.path = path;
+  $("#log-title").textContent = title;
   if (!dialog.open) dialog.showModal();
   await loadLogs();
 }
 
 async function loadLogs() {
-  const unit = $("#log-dialog").dataset.unit;
+  const path = $("#log-dialog").dataset.path;
   const output = $("#log-output");
   output.classList.remove("error");
   output.textContent = t("logs_loading");
   try {
-    const { log } = await request(`/api/logs?unit=${encodeURIComponent(unit)}`);
+    const { log } = await request(path);
     const text = (log || "").trim();
     output.textContent = !text || text === "-- No entries --" ? t("logs_empty") : text;
     output.scrollTop = output.scrollHeight;
@@ -598,6 +749,7 @@ function renderApp() {
 
 function jobTitle(job) {
   if (job.action === "service") return t("job_service", t(`act_${job.args[0]}`), job.args[1]);
+  if (job.action === "container") return t("job_container", t(`act_${job.args[0]}`), job.args[1]);
   return t(`job_${job.action.replaceAll("-", "_")}`);
 }
 
@@ -621,7 +773,7 @@ async function loadStatus() {
   renderStatus();
   renderApp();
   startSystemPoll();
-  await Promise.all([loadSystem(), loadServices(), loadPorts(), loadJob(), checkAppUpdate(false)]);
+  await Promise.all([loadSystem(), loadServices(), loadContainers(), loadPorts(), loadJob(), checkAppUpdate(false)]);
 }
 
 async function loadServices() {
@@ -674,7 +826,8 @@ async function loadJob() {
   }
   if (!wasRunning) return;   // the outcome below belongs to a task that just finished, not one found on page load
   if (job.status === "succeeded" && job.action === "check-updates") await loadServices();   // fresh "can be updated" marks
-  if (job.status === "succeeded" && job.action === "service") await Promise.all([loadServices(), loadPorts()]);
+  if (job.status === "succeeded" && job.action === "service") await Promise.all([loadServices(), loadPorts(), loadContainers()]);
+  if (job.action === "container") await Promise.all([loadContainers(), loadPorts()]);   // also after a failed start
   if (job.status === "succeeded" && job.action === "upgrade") {
     notify(t("task_done_reload"));
     window.setTimeout(() => window.location.reload(), 2500);
@@ -780,6 +933,7 @@ for (const button of document.querySelectorAll("[data-lang]")) {
 }
 $("#refresh-services").addEventListener("click", loadServices);
 $("#refresh-ports").addEventListener("click", loadPorts);
+$("#refresh-containers").addEventListener("click", loadContainers);
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden && state.systemPoll) loadSystem();   // fresh numbers when the tab comes back
 });

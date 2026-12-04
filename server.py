@@ -28,6 +28,7 @@ HOST = os.environ.get("GSA_HOST", "127.0.0.1")
 PORT = int(os.environ.get("GSA_PORT", "28100"))
 PASSWORD_HASH = os.environ.get("GSA_PASSWORD_HASH", "")
 HELPER = os.environ.get("GSA_HELPER_PATH", "/usr/local/libexec/gabo-server-admin-helper")
+CONTAINER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,254}$")
 COOKIE_SECURE = os.environ.get("GSA_COOKIE_SECURE", "1") != "0"
 LANG = os.environ.get("GSA_LANG", "en") if os.environ.get("GSA_LANG") in ("en", "hu") else "en"
 UPDATE_CHECK = os.environ.get("GSA_UPDATE_CHECK", "1").strip().lower() not in ("0", "no", "false", "off")
@@ -128,6 +129,33 @@ def helper_call(*args, timeout=45):
     return result.stdout.strip()
 
 
+def helper_text(raw):
+    """The helper prints JSON; text answers (logs, command output) come back as one JSON string."""
+    try:
+        value = json.loads(raw)
+    except ValueError:
+        return raw
+    return value if isinstance(value, str) else raw
+
+
+def container_web_schemes(answer):
+    """Marks each published TCP port of a running container with "web" ("http", "https" or "")."""
+    entries = []
+    for container in answer.get("containers") or []:
+        for port in container.get("ports") or []:
+            port["web"] = ""
+            if port.get("proto") == "tcp" and container.get("state") == "running":
+                entries.append((port, {
+                    "port": port["port"], "pid": "container:" + container.get("id", ""), "process": "",
+                    "addresses": port.get("addresses") or ["*"],
+                }))
+    sysinfo.web_schemes([entry for _, entry in entries])
+    for port, entry in entries:
+        port["web"] = entry["web"]
+        port["scope"] = entry["scope"]
+    return answer
+
+
 def create_job(action, args=()):
     global JOB
     with JOB_LOCK:
@@ -147,7 +175,7 @@ def create_job(action, args=()):
     def run():
         timeout = 2 * 60 * 60 if action == "upgrade" else 30 * 60
         try:
-            output = helper_call(action, *args, timeout=timeout)
+            output = helper_text(helper_call(action, *args, timeout=timeout))
             status = "succeeded"
         except (RuntimeError, OSError, subprocess.TimeoutExpired) as exc:
             output = str(exc)
@@ -378,12 +406,26 @@ class Handler(http.server.BaseHTTPRequestHandler):
             except (RuntimeError, OSError, subprocess.TimeoutExpired, json.JSONDecodeError) as exc:
                 raise ApiError(502, "helper_failed", str(exc))
             return self.send_json(200, sysinfo.web_schemes(ports))
+        if path == "/api/containers":
+            try:
+                answer = json.loads(helper_call("containers", timeout=120))
+            except (RuntimeError, OSError, subprocess.TimeoutExpired, json.JSONDecodeError) as exc:
+                raise ApiError(502, "helper_failed", str(exc))
+            return self.send_json(200, container_web_schemes(answer))
+        if path == "/api/container-logs":
+            name = (query.get("name") or [""])[0]
+            if not CONTAINER_RE.fullmatch(name):
+                raise ApiError(400, "invalid_container", "Invalid container name.")
+            try:
+                return self.send_json(200, {"name": name, "log": helper_text(helper_call("container-logs", name, timeout=90))})
+            except (RuntimeError, OSError, subprocess.TimeoutExpired) as exc:
+                raise ApiError(502, "helper_failed", str(exc))
         if path == "/api/logs":
             unit = (query.get("unit") or [""])[0]
             if len(unit) > 256 or not unit.endswith(".service"):
                 raise ApiError(400, "invalid_unit", "Invalid service unit.")
             try:
-                return self.send_json(200, {"unit": unit, "log": helper_call("logs", unit, timeout=90)})
+                return self.send_json(200, {"unit": unit, "log": helper_text(helper_call("logs", unit, timeout=90))})
             except (RuntimeError, OSError, subprocess.TimeoutExpired) as exc:
                 raise ApiError(502, "helper_failed", str(exc))
         if path == "/api/job":
@@ -443,6 +485,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if len(unit) > 256 or not unit.endswith(".service"):
                 raise ApiError(400, "invalid_unit", "Invalid service unit.")
             return self.send_json(202, create_job("service", (action, unit)))
+        if path == "/api/container":
+            action = str(data.get("action", ""))
+            name = str(data.get("name", ""))
+            if action not in {"start", "stop", "restart"}:
+                raise ApiError(400, "unsupported_action", "Unsupported container action.")
+            if not CONTAINER_RE.fullmatch(name):
+                raise ApiError(400, "invalid_container", "Invalid container name.")
+            return self.send_json(202, create_job("container", (action, name)))
         if path == "/api/selfupdate":
             if not self_update_ok():
                 raise ApiError(409, "selfupdate_off", "Updating from the UI is not enabled.")

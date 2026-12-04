@@ -4,6 +4,12 @@
 
 ## Unreleased
 
+- **Docker containers** card, shown when Docker is installed: each container with its image, state (failed and
+  unhealthy ones in red), CPU and memory use, published ports (web pages as links) and restart policy, grouped by
+  Compose project. Start, stop and restart buttons, and a **Log** button with the last 200 lines of its output.
+  In the ports list, Docker's port forwarder (`docker-proxy`) shows the container's name.
+- Fixed: the log window and the task output showed the text as one quoted line with `\n` marks instead of separate lines.
+
 ## 0.5.0 – 2026-12-04
 
 - **System status** card under the server name: CPU use with the load average, memory, swap, uptime and temperature,
