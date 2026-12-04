@@ -97,15 +97,20 @@ Commands that need root ask for sudo by themselves. Settings are stored in `/etc
 - **System status** card: CPU use and load, memory, swap, uptime, temperature, and how full each disk is
   (yellow above 80 %, red above 90 %). It refreshes every 10 seconds while the page is open.
 - **Docker containers** (shown when Docker is installed): state and health, CPU and memory, published ports with
-  links, restart policy, grouped by Compose project. Start, stop, restart, and the container's log.
+  links, restart policy, grouped by Compose project. Start, stop, restart, update (Compose containers), delete, and
+  the container's log.
 - **Ports**: which program listens on which TCP port, whether it can be reached from the network or only on the
   server, and a link to open the web pages (the services list shows the same links, like `↗ :8096`).
+- Installed programs by category, with an **Update** button when their package has a new version and an
+  **Uninstall** button (with a preview of what apt removes) in their details. The base system's services are hidden
+  behind a switch, and the base system itself cannot be removed from the UI.
 - Lists systemd services in two folding groups: **installed programs** (software installed after the base system,
   and your own services) and **system services** (part of the Ubuntu base system). Each shows its package version,
-  whether an update is available, and with ⓘ a few sentences about what the program is (from its package description).
+  whether an update is available, and, when you click its name, a few sentences about what the program is (from its
+  package description).
 - Search by name or description, and quick filters: running, stopped, failed, can be updated, starts at boot.
 - Failed services are listed first in red, with a warning above the list.
-- **Log** button: the last 200 lines of a service's journal, to see why it stopped.
+- **Log** button: the last 200 lines of a service's journal, newest first, errors in red.
 - Starts, stops, restarts, enables or disables a service. The app's own service is protected.
 - Checks the Ubuntu package repositories and installs the available upgrades (`apt-get upgrade`, not a distribution upgrade).
 - Shows when a restart is needed after updates, and reboots the server after a confirmation.

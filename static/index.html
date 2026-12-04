@@ -78,15 +78,26 @@
       <dialog id="log-dialog" class="log-dialog">
         <div class="log-body">
         <div class="section-heading">
-          <div><p class="eyebrow" data-i18n="logs_eyebrow">SERVICE LOG</p><h2 id="log-title"></h2></div>
+          <div><p class="eyebrow" data-i18n="logs_eyebrow">LOG</p><h2 id="log-title"></h2></div>
           <div class="actions">
             <button id="log-refresh" class="button secondary tiny" type="button" data-i18n="refresh">Refresh</button>
             <button id="log-close" class="button secondary tiny" type="button" data-i18n="close">Close</button>
           </div>
         </div>
-        <p class="muted" data-i18n="logs_hint">The last 200 lines of the service's journal, newest at the bottom.</p>
-        <pre id="log-output" class="output log-output"></pre>
+        <p class="muted" data-i18n="logs_hint">The last 200 lines of the log, newest at the top.</p>
+        <div id="log-output" class="output log-output" role="log"></div>
         </div>
+      </dialog>
+
+      <dialog id="confirm-dialog" class="log-dialog confirm-dialog">
+        <form method="dialog" class="log-body">
+          <h2 id="confirm-title"></h2>
+          <div id="confirm-body"></div>
+          <div class="actions">
+            <button class="button secondary" value="cancel" data-i18n="cancel">Cancel</button>
+            <button id="confirm-ok" class="button danger" value="ok">OK</button>
+          </div>
+        </form>
       </dialog>
 
       <section class="card hidden" id="containers-card">

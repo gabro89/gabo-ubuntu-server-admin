@@ -114,6 +114,38 @@ jobs:
           for i in $(seq 1 20); do curl -fsS -b jar "$BASE/api/job" | grep -q '"failed"' && break; sleep 0.5; done
           curl -fsS -b jar "$BASE/api/job" | grep -q 'Unknown container'
           docker rm -f gsa-web gsa-idle
+      - name: Compose container update and delete
+        run: |
+          sudo mkdir -p /opt/gsa-compose
+          printf 'services:\n  web:\n    image: nginx:alpine\n    ports: ["28182:80"]\n' | sudo tee /opt/gsa-compose/compose.yaml
+          sudo docker compose -p gsatest -f /opt/gsa-compose/compose.yaml up -d
+          CSRF="$(curl -fsS -b jar "$BASE/api/status" | python3 -c 'import json,sys; print(json.load(sys.stdin)["csrf"])')"
+          H=(-b jar -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF")
+          wait_job() { for i in $(seq 1 240); do curl -fsS -b jar "$BASE/api/job" | grep -q '"status": "running"' || break; sleep 0.5; done; curl -fsS -b jar "$BASE/api/job" | tee job.json; echo; }
+          curl -fsS "${H[@]}" -d '{"action":"update","name":"gsatest-web-1"}' "$BASE/api/container"
+          wait_job; grep -q '"succeeded"' job.json
+          curl -fsS "${H[@]}" -d '{"action":"remove","name":"gsatest-web-1"}' "$BASE/api/container"
+          wait_job; grep -q '"succeeded"' job.json
+          test -z "$(docker ps -aq --filter name=gsatest-web-1)"
+      - name: Package update, removal preview and removal
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq hello
+          CSRF="$(curl -fsS -b jar "$BASE/api/status" | python3 -c 'import json,sys; print(json.load(sys.stdin)["csrf"])')"
+          H=(-b jar -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF")
+          wait_job() { for i in $(seq 1 600); do curl -fsS -b jar "$BASE/api/job" | grep -q '"status": "running"' || break; sleep 0.5; done; curl -fsS -b jar "$BASE/api/job" | tee job.json; echo; }
+          curl -fsS -b jar "$BASE/api/remove-preview?package=cron" | tee p.json; echo
+          python3 -c 'import json; p = json.load(open("p.json")); assert "cron" in p["blocked"], p'
+          curl -fsS -b jar "$BASE/api/remove-preview?package=hello" | tee p.json; echo
+          python3 -c 'import json; p = json.load(open("p.json")); assert p["remove"] == ["hello"] and not p["blocked"], p'
+          curl -sS -o /dev/null -w '%{http_code}' -b jar "$BASE/api/remove-preview?package=-y" | grep -q 400
+          curl -fsS "${H[@]}" -d '{"package":"cron"}' "$BASE/api/remove"
+          wait_job; grep -q '"failed"' job.json; grep -q 'base system' job.json
+          dpkg -s cron >/dev/null
+          curl -fsS "${H[@]}" -d '{"package":"hello"}' "$BASE/api/package-upgrade"
+          wait_job; grep -q '"succeeded"' job.json
+          curl -fsS "${H[@]}" -d '{"package":"hello"}' "$BASE/api/remove"
+          wait_job; grep -q '"succeeded"' job.json
+          ! dpkg -s hello 2>/dev/null | grep -q '^Status: install ok installed'
       - name: Management command
         run: |
           gabo-server-admin version

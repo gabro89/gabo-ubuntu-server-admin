@@ -29,6 +29,8 @@ PORT = int(os.environ.get("GSA_PORT", "28100"))
 PASSWORD_HASH = os.environ.get("GSA_PASSWORD_HASH", "")
 HELPER = os.environ.get("GSA_HELPER_PATH", "/usr/local/libexec/gabo-server-admin-helper")
 CONTAINER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,254}$")
+PACKAGE_RE = re.compile(r"^[a-z0-9][a-z0-9+.-]{0,127}$")
+CONTAINER_ACTIONS = {"start", "stop", "restart", "update", "remove"}
 COOKIE_SECURE = os.environ.get("GSA_COOKIE_SECURE", "1") != "0"
 LANG = os.environ.get("GSA_LANG", "en") if os.environ.get("GSA_LANG") in ("en", "hu") else "en"
 UPDATE_CHECK = os.environ.get("GSA_UPDATE_CHECK", "1").strip().lower() not in ("0", "no", "false", "off")
@@ -173,7 +175,7 @@ def create_job(action, args=()):
         }
 
     def run():
-        timeout = 2 * 60 * 60 if action == "upgrade" else 30 * 60
+        timeout = 2 * 60 * 60 if action in ("upgrade", "package-upgrade") else 45 * 60
         try:
             output = helper_text(helper_call(action, *args, timeout=timeout))
             status = "succeeded"
@@ -420,6 +422,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.send_json(200, {"name": name, "log": helper_text(helper_call("container-logs", name, timeout=90))})
             except (RuntimeError, OSError, subprocess.TimeoutExpired) as exc:
                 raise ApiError(502, "helper_failed", str(exc))
+        if path == "/api/remove-preview":
+            package = self.package_name((query.get("package") or [""])[0])
+            try:
+                return self.send_json(200, json.loads(helper_call("remove-preview", package, timeout=120)))
+            except (RuntimeError, OSError, subprocess.TimeoutExpired, json.JSONDecodeError) as exc:
+                raise ApiError(502, "helper_failed", str(exc))
         if path == "/api/logs":
             unit = (query.get("unit") or [""])[0]
             if len(unit) > 256 or not unit.endswith(".service"):
@@ -469,6 +477,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             sessions_save()
         return self.send_json(200, {"authenticated": True}, {"Set-Cookie": self._cookie(token, SESSION_SECONDS)})
 
+    @staticmethod
+    def package_name(name):
+        if not PACKAGE_RE.fullmatch(name):
+            raise ApiError(400, "invalid_package", "Invalid package name.")
+        return name
+
     def route_post(self, path, data, current):
         if path == "/api/logout":
             with SESSIONS_LOCK:
@@ -488,11 +502,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == "/api/container":
             action = str(data.get("action", ""))
             name = str(data.get("name", ""))
-            if action not in {"start", "stop", "restart"}:
+            if action not in CONTAINER_ACTIONS:
                 raise ApiError(400, "unsupported_action", "Unsupported container action.")
             if not CONTAINER_RE.fullmatch(name):
                 raise ApiError(400, "invalid_container", "Invalid container name.")
             return self.send_json(202, create_job("container", (action, name)))
+        if path in ("/api/package-upgrade", "/api/remove"):
+            package = self.package_name(str(data.get("package", "")))
+            return self.send_json(202, create_job(path.rsplit("/", 1)[1], (package,)))
         if path == "/api/selfupdate":
             if not self_update_ok():
                 raise ApiError(409, "selfupdate_off", "Updating from the UI is not enabled.")

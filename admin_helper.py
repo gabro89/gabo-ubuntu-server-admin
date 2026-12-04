@@ -12,7 +12,15 @@ LOG_LINES = 200
 SERVICE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.@:-]{0,254}\.service$")
 CONTAINER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,254}$")
 DOCKER_PATHS = ("/usr/bin/docker", "/usr/local/bin/docker", "/snap/bin/docker")
-CONTAINER_ACTIONS = ("start", "stop", "restart")
+CONTAINER_ACTIONS = ("start", "stop", "restart", "update", "remove")
+PACKAGE_RE = re.compile(r"^[a-z0-9][a-z0-9+.-]{0,127}$")
+# never removed from the UI, whatever apt would like to take with them
+PROTECTED_PACKAGES = {
+    "apt", "dpkg", "sudo", "systemd", "systemd-sysv", "openssh-server", "openssh-client", "netplan.io",
+    "network-manager", "ifupdown", "python3", "python3-minimal", "bash", "coreutils", "util-linux", "login",
+    "passwd", "linux-image-generic", "linux-generic", "grub-pc", "grub-efi-amd64", "grub-efi-arm64", "shim-signed",
+    "ca-certificates", "iproute2", "git",
+}
 SIZE_UNITS = {
     "b": 1, "kb": 1000, "mb": 1000 ** 2, "gb": 1000 ** 3, "tb": 1000 ** 4,
     "kib": 1024, "mib": 1024 ** 2, "gib": 1024 ** 3, "tib": 1024 ** 4,
@@ -80,6 +88,74 @@ def service_logs(unit):
         ["/usr/bin/journalctl", "-u", known_service(unit), "-n", str(LOG_LINES), "--no-pager", "-o", "short-iso", "--no-hostname"],
         timeout=60,
     ).stdout[-80000:]
+
+
+# ------------------------------------------------------------------ single packages
+def installed_package(name):
+    if not PACKAGE_RE.fullmatch(name):
+        raise ValueError("Invalid package name.")
+    result = subprocess.run(
+        ["/usr/bin/dpkg-query", "-W", "-f", "${Status}", name], capture_output=True, text=True, timeout=30, check=False,
+    )
+    if result.returncode or not result.stdout.endswith(" installed"):
+        raise ValueError("The package is not installed.")
+    return name
+
+
+def upgrade_package(name):
+    """Upgrades one installed package (and what it needs), never installing it anew."""
+    return run(
+        ["/usr/bin/apt-get", "-o", "Dpkg::Options::=--force-confold", "install", "--only-upgrade", "-y",
+         installed_package(name)],
+        timeout=60 * 60,
+    ).stdout[-12000:]
+
+
+def parse_simulated_removal(text):
+    """Package names apt would remove ("Remv name [version]" lines of `apt-get -s remove`)."""
+    return [line.split()[1].split(":")[0] for line in text.splitlines() if line.startswith("Remv ") and len(line.split()) > 1]
+
+
+def package_priorities(names):
+    """{name: (priority, essential)} of installed packages."""
+    if not names:
+        return {}
+    result = subprocess.run(
+        ["/usr/bin/dpkg-query", "-W", "-f", "${Package}\t${Priority}\t${Essential}\n", *names],
+        capture_output=True, text=True, timeout=30, check=False,
+    )
+    found = {}
+    for line in result.stdout.splitlines():
+        name, _, rest = line.partition("\t")
+        priority, _, essential = rest.partition("\t")
+        found[name] = (priority, essential.strip() == "yes")
+    return found
+
+
+def blocked_removals(names, priorities):
+    """The ones that belong to the base system: protected, required/important, essential, or Ubuntu metapackages."""
+    blocked = []
+    for name in names:
+        priority, essential = priorities.get(name, ("", False))
+        if name in PROTECTED_PACKAGES or essential or priority in ("required", "important") or name.startswith("ubuntu-") \
+                or name.startswith("linux-image-") or name == "gabo-server-admin":
+            blocked.append(name)
+    return blocked
+
+
+def removal_preview(name):
+    name = installed_package(name)
+    output = run(["/usr/bin/apt-get", "-s", "-o", "Debug::NoLocking=1", "remove", name], timeout=120).stdout
+    removed = parse_simulated_removal(output)
+    return {"package": name, "remove": removed, "blocked": blocked_removals(removed, package_priorities(removed))}
+
+
+def remove_package(name):
+    """Removes a package (its settings stay), unless that would take anything of the base system with it."""
+    preview = removal_preview(name)
+    if preview["blocked"]:
+        raise ValueError("Refused: this would also remove part of the base system: " + ", ".join(preview["blocked"]))
+    return run(["/usr/bin/apt-get", "remove", "-y", preview["package"]], timeout=30 * 60).stdout[-12000:]
 
 
 def check_package_updates():
@@ -284,6 +360,44 @@ def known_container(name):
     return docker, name
 
 
+def compose_command(docker):
+    """`docker compose` (the plugin) or the old docker-compose program, or None."""
+    if subprocess.run([docker, "compose", "version"], capture_output=True, timeout=30, check=False).returncode == 0:
+        return [docker, "compose"]
+    for path in ("/usr/bin/docker-compose", "/usr/local/bin/docker-compose"):
+        if os.access(path, os.X_OK):
+            return [path]
+    return None
+
+
+def container_labels(docker, name):
+    output = run([docker, "inspect", "--format", "{{json .Config.Labels}}", name], timeout=30).stdout
+    return json.loads(output or "null") or {}
+
+
+def update_container(name):
+    """Pulls the newer image of a Compose container and recreates it when there was one."""
+    docker, name = known_container(name)
+    labels = container_labels(docker, name)
+    project = labels.get("com.docker.compose.project", "")
+    service = labels.get("com.docker.compose.service", "")
+    folder = labels.get("com.docker.compose.project.working_dir", "")
+    files = [item for item in labels.get("com.docker.compose.project.config_files", "").split(",") if item]
+    if not (project and service and folder):
+        raise ValueError("Only containers started with Docker Compose can be updated here.")
+    compose = compose_command(docker)
+    if not compose:
+        raise ValueError("Docker Compose is not installed.")
+    command = compose + ["-p", project, "--project-directory", folder]
+    for path in files:
+        if not os.path.isfile(path):
+            raise ValueError("The Compose file is missing: " + path)
+        command += ["-f", path]
+    pulled = run(command + ["pull", service], timeout=30 * 60)
+    started = run(command + ["up", "-d", service], timeout=10 * 60)
+    return "\n".join(part for part in (pulled.stdout, pulled.stderr, started.stdout, started.stderr) if part.strip())[-12000:]
+
+
 def container_logs(name):
     """The last lines of a container's output; Docker writes the container's stderr to its own stderr, so both are merged."""
     docker, name = known_container(name)
@@ -309,8 +423,18 @@ def dispatch(args):
     if len(args) == 3 and args[0] == "container":
         if args[1] not in CONTAINER_ACTIONS:
             raise ValueError("Unsupported container action.")
+        if args[1] == "update":
+            return update_container(args[2])
         docker, name = known_container(args[2])
+        if args[1] == "remove":   # the container only; its image and volumes stay
+            return run([docker, "rm", "-f", name], timeout=5 * 60).stdout
         return run([docker, args[1], name], timeout=5 * 60).stdout
+    if len(args) == 2 and args[0] == "package-upgrade":
+        return upgrade_package(args[1])
+    if len(args) == 2 and args[0] == "remove-preview":
+        return removal_preview(args[1])
+    if len(args) == 2 and args[0] == "remove":
+        return remove_package(args[1])
     if args == ["check-updates"]:
         return check_package_updates()
     if args == ["upgrade"]:

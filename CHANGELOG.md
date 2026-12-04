@@ -4,6 +4,20 @@
 
 ## Unreleased
 
+- Installed programs are listed by category (media, files and sharing, network, web servers, security…).
+  The services of the Ubuntu base system are hidden; a switch under the list shows them. A failed one still
+  shows up in the warning, and "Show them" brings it into view.
+- Click a program's name for its details: what it is, its package, version, website and web page. This replaces
+  the ⓘ tooltip.
+- **Update** button next to a program whose package has a new version: it updates only that package.
+- **Uninstall** in the details: first it shows exactly which packages apt would remove, then asks. Removing
+  anything that belongs to the base system (required or important packages, the `ubuntu-*` metapackages,
+  SSH server, sudo and the like) is refused by the root helper.
+- Containers started with Docker Compose get an **Update** button (pull the newer image, recreate the container),
+  and every container a **Delete** button (the image and the data volumes stay).
+- The log window lists the newest entries at the top, with the time, the source and the message in columns;
+  errors are red, warnings yellow. Lines without their own time stamp (stack traces) stay with their entry.
+
 ## 0.6.0 – 2026-12-04
 
 - **Docker containers** card, shown when Docker is installed: each container with its image, state (failed and

@@ -26,9 +26,37 @@ LOCAL_UNIT_DIRS = (Path("/etc/systemd/system"), Path("/usr/local/lib/systemd/sys
 BASE_METAPACKAGES = re.compile(r"^ubuntu-(minimal|standard|server|server-minimal|cloud-minimal|desktop(-minimal)?)$")
 BASE_PRIORITIES = ("required", "important", "standard")
 DETAILS_MAX = 700
+# categories of installed programs, in display order: (id, pattern on the unit or package name)
+CATEGORY_NAMES = (
+    ("media", r"jellyfin|plex|emby|minidlna|navidrome|airsonic|kodi|mpd|icecast|owntone|photoprism|immich"),
+    ("files", r"smbd|nmbd|samba|nfs|syncthing|nextcloud|vsftpd|proftpd|pure-ftpd|transmission|qbittorrent|deluge"
+              r"|rclone|minio|seafile|filebrowser|webdav|gabo-commander|rsync"),
+    ("network", r"tailscale|wireguard|wg-quick|openvpn|zerotier|adguard|pihole|pi-hole|dnsmasq|bind9|named|unbound"
+                r"|avahi|hostapd|isc-dhcp|kea"),
+    ("web", r"nginx|apache2|httpd|caddy|haproxy|traefik|lighttpd|php.*-fpm"),
+    ("security", r"fail2ban|ufw|crowdsec|clamav|vaultwarden|bitwarden|firewalld|apparmor"),
+    ("monitoring", r"netdata|prometheus|grafana|uptime|zabbix|smartd|smartmontools|collectd|telegraf|influxdb|glances"
+                   r"|cockpit|gabo-server-admin"),
+    ("containers", r"docker|containerd|podman|lxd|incus|portainer"),
+    ("databases", r"mysql|mariadb|postgres|redis|mongod|memcached|sqlite"),
+    ("home", r"home-?assistant|mosquitto|zigbee2mqtt|node-?red|esphome"),
+)
+SECTION_CATEGORIES = {
+    "net": "network", "web": "web", "httpd": "web", "video": "media", "sound": "media", "graphics": "media",
+    "database": "databases", "mail": "network", "admin": "tools", "utils": "tools",
+}
+_CATEGORY_RES = [(name, re.compile(r"(^|[.@_-])(" + pattern + r")($|[.@_-])")) for name, pattern in CATEGORY_NAMES]
 
 _LOCK = threading.Lock()
 _CACHE = {"facts_key": None, "facts": None, "upgrades_key": None, "upgrades": {}}
+
+
+def category(unit, package="", section=""):
+    """A category id for an installed program: from known names first, then from the package section."""
+    for name, pattern in _CATEGORY_RES:
+        if pattern.search(unit) or (package and pattern.search(package)):
+            return name
+    return SECTION_CATEGORIES.get((section or "").split("/")[-1], "other")
 
 
 # ------------------------------------------------------------------ dpkg status
@@ -211,16 +239,19 @@ def _unit_file(unit):
 
 
 def enrich(services):
-    """Adds group ("installed" or "system"), package, version, newVersion, summary and details to each service."""
+    """Adds group ("installed" or "system"), category, package, version, newVersion, summary, details, homepage and
+    removable (an apt package that may be uninstalled from the UI) to each service."""
     facts = _facts()
     packages, base, owners = facts["packages"], facts["base"], facts["owners"]
     upgrades = upgradable() if packages else {}
     for service in services:
         unit = service["unit"]
-        service.update(group="system", package="", version="", newVersion="", summary="", details="")
+        service.update(group="system", package="", version="", newVersion="", summary="", details="", homepage="",
+                       removable=False, category=category(unit))
         snap = snap_info(unit)
         if snap:
-            service.update(group="installed", package=snap[0], version=snap[1], summary=snap[2])
+            service.update(group="installed", package=snap[0], version=snap[1], summary=snap[2],
+                           category=category(unit, snap[0]))
             continue
         path = _unit_file(unit)
         package = owners.get(unit)
@@ -229,13 +260,17 @@ def enrich(services):
         if package and package in packages:
             fields = packages[package]
             summary, details = describe(fields)
+            system = package in base
             service.update(
-                group="system" if package in base else "installed",
+                group="system" if system else "installed",
                 package=package,
                 version=fields.get("Version", ""),
                 newVersion=upgrades.get(package, ""),
                 summary=summary,
                 details=details,
+                homepage=fields.get("Homepage", "") if fields.get("Homepage", "").startswith("https://") else "",
+                removable=not system and not service.get("protected"),
+                category=category(unit, package, fields.get("Section", "")),
             )
         elif path is not None and any(folder in path.parents for folder in LOCAL_UNIT_DIRS):
             service["group"] = "installed"   # a unit file put there by hand or by an installer script
