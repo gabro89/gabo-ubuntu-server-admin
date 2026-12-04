@@ -162,7 +162,7 @@ jobs:
           assert system, timers
           pick = next((t for t in system if t["unit"] in ("fstrim.timer", "logrotate.timer", "man-db.timer")), system[0])
           print(pick)
-          open("pick.txt", "w").write(pick["unit"] + " " + pick["activates"])
+          open("pick.txt", "w").write(pick["unit"] + " " + pick["activates"] + chr(10))
           PY
           read -r TIMER SERVICE < pick.txt
           curl -fsS "${H[@]}" -d "{\"action\":\"disable\",\"unit\":\"$TIMER\"}" "$BASE/api/timer"
