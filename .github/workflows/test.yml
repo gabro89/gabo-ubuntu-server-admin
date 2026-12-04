@@ -46,6 +46,9 @@ jobs:
           sudo test "$(stat -c '%U %a' /usr/local/libexec/gabo-server-admin-helper)" = "root 755"
           sudo test "$(stat -c '%a' /etc/gabo-server-admin.env)" = 600
           sudo grep -q '^GSA_COOKIE_SECURE=0' /etc/gabo-server-admin.env
+          # the web process must be able to use sudo (the sandbox options must not set "no new privileges")
+          grep -q '^NoNewPrivs:[[:space:]]*0' /proc/$(systemctl show -p MainPID --value gabo-server-admin)/status
+          if [ "${{ matrix.os }}" = ubuntu-24.04 ]; then grep -q '^MemoryDenyWriteExecute=true' /etc/systemd/system/gabo-server-admin.service; fi
       - name: Sign in and use the API
         run: |
           curl -sS "$BASE/api/status" | tee s.json; grep -q '"code": "auth_required"' s.json

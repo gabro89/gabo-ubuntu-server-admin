@@ -380,6 +380,19 @@ write_env() {
   rm -f "$tmp"
 }
 
+# Extra sandboxing for the web process. Older systemd (e.g. 249 on Ubuntu 22.04) turns on "no new privileges" for
+# these options when User= is set, and then sudo, so the root helper, cannot run at all. A short probe with the same
+# options shows whether this systemd does that; if it does, or the probe cannot run, the options are left out.
+sandbox_options() {
+  local options=(-p LockPersonality=yes -p MemoryDenyWriteExecute=yes -p "RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK")
+  local probe
+  probe="$(timeout 60 systemd-run --quiet --wait --pipe --collect -p User="$APP_USER" "${options[@]}" \
+    /bin/grep '^NoNewPrivs:' /proc/self/status 2>/dev/null)" || probe=""
+  if [[ "$probe" =~ ^NoNewPrivs:[[:space:]]*0 ]]; then
+    printf '%s\n' "LockPersonality=true" "MemoryDenyWriteExecute=true" "RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK"
+  fi
+}
+
 write_service() {
   id "$APP_USER" >/dev/null 2>&1 ||
     useradd --system --home-dir /nonexistent --shell /usr/sbin/nologin "$APP_USER"
@@ -414,9 +427,7 @@ Restart=on-failure
 RestartSec=3
 PrivateTmp=true
 ProtectHome=read-only
-LockPersonality=true
-MemoryDenyWriteExecute=true
-RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+$(sandbox_options)
 
 [Install]
 WantedBy=multi-user.target

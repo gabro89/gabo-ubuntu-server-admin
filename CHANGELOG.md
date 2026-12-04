@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- **Fix for Ubuntu 22.04:** the panel could not do anything that needs root there (the lists stayed empty with an
+  error), because on systemd 249 three of the service's sandbox options also block sudo. The installer now checks this
+  and leaves those options out where they would. Servers that are already installed are fixed by the next update.
 - **Updates go to the newest release**, not to the newest commit: `gabo-server-admin update`, the nightly automatic
   update and **Update now** in the UI all install the latest `vX.Y.Z` tag, and never go back to an older one. Code that
   is pushed but not released no longer reaches the servers. `gabo-server-admin update --main` still installs the newest
