@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+## 0.2.0 – 2026-12-04
+
 - New setup wizard, like Gabo Commander's: English or Hungarian, port with a free-port check, where it is reachable
   from, HTTPS or plain HTTP, password, update notice and nightly automatic updates. Summary before installing,
   optional `ufw`/`firewalld` rule, `--demo` to try it without changing anything, `--yes` for unattended installs.
