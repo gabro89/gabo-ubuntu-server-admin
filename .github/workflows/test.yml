@@ -156,8 +156,8 @@ jobs:
           import json
           timers = {t["unit"]: t for t in json.load(open("timers.json"))}
           print(sorted(timers))
-          own = timers["gabo-server-admin-autoupdate.timer"]
-          assert own["protected"] and own["group"] == "installed", own
+          own = timers.get("gabo-server-admin-autoupdate.timer")   # only there when automatic updates are on
+          assert own is None or (own["protected"] and own["group"] == "installed"), own
           system = [t for t in timers.values() if t["group"] == "system" and t["enabled"] and t["fileState"] == "enabled" and t["next"]]
           assert system, timers
           pick = next((t for t in system if t["unit"] in ("fstrim.timer", "logrotate.timer", "man-db.timer")), system[0])
