@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+## 0.7.0 – 2026-12-04
+
 - New **Recommended programs** page (menu at the top): eight popular home-server programs, installed with one
   click, grouped as media (Jellyfin), files (Samba share, Syncthing), network and remote access (Tailscale,
   AdGuard Home), monitoring and security (Uptime Kuma, Vaultwarden, Fail2ban). Each card says what the program is
