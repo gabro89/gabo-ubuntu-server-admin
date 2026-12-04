@@ -48,6 +48,18 @@ For an unattended install:
 sudo GSA_PASSWORD='your password' bash install.sh --yes --lang en --port 28100
 ```
 
+### HTTPS through Tailscale
+
+With [Tailscale](https://tailscale.com) installed and signed in (*Recommended programs*), **HTTPS for this panel** on the
+Tailscale card makes the panel reachable at `https://<server>.<your-tailnet>.ts.net`, with a real certificate that
+Tailscale renews by itself. It runs `tailscale serve` (port 443 of the server's Tailscale address, passed on to the
+panel), so only devices in your Tailscale network reach it, and the home network address keeps working over http.
+
+The first time, Tailscale needs HTTPS certificates allowed for your tailnet: in the
+[admin console](https://login.tailscale.com/admin/dns) turn on MagicDNS and, under *HTTPS Certificates*, click
+*Enable*; the panel links there when this is missing. If port 443 of the Tailscale address already serves something
+else, the panel leaves it alone and says so. Changing the panel's port moves it along; uninstalling turns it off.
+
 ### Advanced: behind an HTTPS reverse proxy
 
 To reach it only through an HTTPS proxy on the same server (e.g. Caddy) instead of the home network, install with
@@ -145,7 +157,7 @@ This application performs privileged system administration, so:
 - The web process runs as the dedicated unprivileged `gabo-server-admin` user.
 - A root-owned helper (`/usr/local/libexec/gabo-server-admin-helper`, called through one sudo rule) accepts only
   fixed operations: listing services, listening ports and Docker containers, acting on a named, existing systemd
-  service, timer or container, running `apt-get` updates, switching automatic security updates and Wake-on-LAN, rebooting and
+  service, timer or container, running `apt-get` updates, switching automatic security updates, Wake-on-LAN and HTTPS through Tailscale, rebooting and
   shutting down (with a wake alarm), and installing or removing the programs of its
   own fixed catalog (the page only sends a program's name; the commands, images and settings are in the helper).
   It does not expose a shell or arbitrary command execution.

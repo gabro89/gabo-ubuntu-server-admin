@@ -306,17 +306,34 @@ def host_name(header):
     return value.rstrip(".")
 
 
+def is_loopback(peer):
+    try:
+        address = ipaddress.ip_address(peer)
+    except ValueError:
+        return False
+    return address.is_loopback or bool(address.version == 6 and address.ipv4_mapped and address.ipv4_mapped.is_loopback)
+
+
+def client_ip(peer, forwarded):
+    """Who signs in, for the attempt limit. Behind a proxy on this server (Caddy, tailscale serve) every request comes
+    from 127.0.0.1, so there the address the proxy added last to X-Forwarded-For counts; anyone else's header is not
+    believed."""
+    if is_loopback(peer) and forwarded:
+        last = forwarded.split(",")[-1].strip()
+        try:
+            return str(ipaddress.ip_address(last))
+        except ValueError:
+            pass
+    return peer
+
+
 def host_allowed(header, peer, machine, allowed=ALLOWED_HOSTS):
     """Against DNS rebinding: a page on someone else's site must not reach the panel through a name that its owner
     pointed at this server. Allowed: any IP address, localhost, this server's own name (also with the usual home
     network endings and as a Tailscale name), and the names in GSA_ALLOWED_HOSTS. A request from this server itself
     is always allowed: that is an HTTPS proxy in front of the panel (it passes on its own public name)."""
-    try:
-        address = ipaddress.ip_address(peer)
-        if address.is_loopback or (address.version == 6 and address.ipv4_mapped and address.ipv4_mapped.is_loopback):
-            return True
-    except ValueError:
-        pass
+    if is_loopback(peer):
+        return True
     if "*" in allowed or not header:   # browsers always send Host; an empty one is not a rebinding attack
         return True
     name = host_name(header)
@@ -570,7 +587,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_error_json(error)
 
     def login(self, data):
-        ip = self.client_address[0]
+        ip = client_ip(self.client_address[0], self.headers.get("X-Forwarded-For", ""))
         if login_delay(ip):
             raise ApiError(429, "too_many_attempts", "Too many attempts. Try again later.")
         if not verify_password(str(data.get("password", ""))):
@@ -662,6 +679,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == "/api/tailscale-login":
             try:
                 return self.send_json(200, json.loads(helper_call("tailscale-login", timeout=60)))
+            except (RuntimeError, OSError, subprocess.TimeoutExpired, json.JSONDecodeError) as exc:
+                raise ApiError(502, "helper_failed", str(exc))
+        if path == "/api/tailscale-https":
+            action = str(data.get("action", ""))
+            if action not in ("enable", "disable"):
+                raise ApiError(400, "unsupported_action", "Unsupported action.")
+            try:
+                return self.send_json(200, json.loads(helper_call("tailscale-https", action, timeout=90)))
             except (RuntimeError, OSError, subprocess.TimeoutExpired, json.JSONDecodeError) as exc:
                 raise ApiError(502, "helper_failed", str(exc))
         if path in ("/api/package-upgrade", "/api/remove"):

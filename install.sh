@@ -516,6 +516,10 @@ start_service() {
   systemctl restart "$SERVICE"
   if [ -f "$UPD_PATH" ]; then systemctl enable --now gabo-server-admin-update.path >/dev/null 2>&1 || true; fi
   if [ -f "$AUTO_TIMER" ]; then systemctl enable --now gabo-server-admin-autoupdate.timer >/dev/null 2>&1 || true; fi
+  # a new port: HTTPS through Tailscale (if it was on) follows it
+  if [ -n "${CUR_PORT:-}" ] && [ "$CUR_PORT" != "$NEW_PORT" ] && [ -x "$HELPER" ]; then
+    "$HELPER" tailscale-https move "$CUR_PORT" >/dev/null 2>&1 || true
+  fi
   local h=127.0.0.1 i
   case "$NEW_HOST" in 0.0.0.0|127.0.0.1|::|"") ;; *) h="$NEW_HOST" ;; esac
   for i in $(seq 1 20); do

@@ -259,6 +259,10 @@ jobs:
           app '{"action":"install","id":"tailscale"}'
           curl -fsS "${H[@]}" -d '{}' "$BASE/api/tailscale-login" | tee ts.json; echo
           python3 -c 'import json; t = json.load(open("ts.json")); assert t["authUrl"].startswith("https://login.tailscale.com/"), t'
+          # HTTPS through Tailscale: not signed in here, so it says so instead of trying
+          curl -fsS "${H[@]}" -d '{"action":"enable"}' "$BASE/api/tailscale-https" | tee tsh.json; echo
+          python3 -c 'import json; t = json.load(open("tsh.json")); assert t == {"ok": False, "problem": "not-connected"}, t'
+          test "$(curl -s -o /dev/null -w '%{http_code}' "${H[@]}" -d '{"action":"x"}' "$BASE/api/tailscale-https")" = 400
           app '{"action":"remove","id":"uptime-kuma"}'
           status uptime-kuma 'not s["uptime-kuma"]["installed"]'
           test -d /srv/gabo-apps/uptime-kuma/data

@@ -186,6 +186,8 @@ case "$CMD" in
     printf '%s' "$(m 'Biztosan eltávolítod a Gabo Ubuntu Server Admint? [i/N]: ' 'Really uninstall Gabo Ubuntu Server Admin? [y/N]: ')"
     IFS= read -r a </dev/tty || a=""
     case "$(printf '%s' "$a" | tr '[:upper:]' '[:lower:]')" in y|yes|i|igen) ;; *) die "Megszakítva." "Cancelled." ;; esac
+    # HTTPS through Tailscale would point at nothing (it is turned off only if it passes on to this panel)
+    /usr/local/libexec/gabo-server-admin-helper tailscale-https disable >/dev/null 2>&1 || true
     systemctl disable --now "$SERVICE" gabo-server-admin-update.path gabo-server-admin-autoupdate.timer >/dev/null 2>&1 || true
     systemctl disable gabo-server-admin-wol.service >/dev/null 2>&1 || true
     rm -f "$UNIT" "$BIN" /etc/systemd/system/gabo-server-admin-update.service /etc/systemd/system/gabo-server-admin-update.path \

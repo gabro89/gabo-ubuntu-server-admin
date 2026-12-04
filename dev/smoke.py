@@ -30,6 +30,8 @@ PAGES = [
     ("?lang=en#containers", "view-containers", "jellyfin"),
     ("?lang=en#ports", "view-ports", "sshd"),
     ("?lang=en#apps", "view-apps", "Vaultwarden"),
+    ("?lang=en&ts=off#apps", "view-apps", "HTTPS for this panel"),
+    ("?lang=hu&ts=on#apps", "view-apps", "https://homeserver.tail1234.ts.net"),
     ("?lang=en&au=off&pw=temp#overview", "view-overview", "Automatic security updates are off"),
     ("?lang=en&open=nginx#services", "view-services", "nginx.org"),
     ("?lang=en&shutdown=1&wake=1#overview", "view-overview", "Switch back on by itself at"),

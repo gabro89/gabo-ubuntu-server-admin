@@ -843,6 +843,8 @@ SAMBA_MARK_END = "# END gabo-server-admin share"
 RESOLVED_DROPIN = "/etc/systemd/resolved.conf.d/gabo-adguardhome.conf"
 TAILSCALE_KEYRING = "/usr/share/keyrings/tailscale-archive-keyring.gpg"
 TAILSCALE_LIST = "/etc/apt/sources.list.d/tailscale.list"
+TAILSCALE_DNS_ADMIN = "https://login.tailscale.com/admin/dns"   # where HTTPS certificates are switched on
+PANEL_ENV = "/etc/gabo-server-admin.env"
 
 APPS = {
     "jellyfin": {
@@ -1206,12 +1208,107 @@ def tailscale_state():
     except ValueError:
         return {"state": "unknown"}
     me = data.get("Self") or {}
-    return {
+    state = {
         "state": data.get("BackendState", "unknown"),
         "authUrl": data.get("AuthURL", ""),
         "ips": me.get("TailscaleIPs") or [],
         "dnsName": (me.get("DNSName") or "").rstrip("."),
+        "certDomains": bool(data.get("CertDomains")),   # HTTPS certificates are allowed in the tailnet
     }
+    if state["state"] == "Running":
+        state["https"] = serve_https(serve_status(), panel_port())
+        state["httpsUrl"] = "https://" + state["dnsName"] if state["https"] == "on" and state["dnsName"] else ""
+    return state
+
+
+# ------------------------------------------------------------------ HTTPS through Tailscale (tailscale serve)
+def panel_port():
+    """The port the panel listens on, from its settings file (only root can read it)."""
+    try:
+        with open(PANEL_ENV, encoding="utf-8") as handle:
+            for line in handle:
+                if line.startswith("GSA_PORT="):
+                    port = int(line.split("=", 1)[1].strip().strip("'\""))
+                    if 1 <= port <= 65535:
+                        return port
+    except (OSError, ValueError):
+        pass
+    return 28100
+
+
+def serve_status():
+    """`tailscale serve status --json`: {"TCP": {"443": {"HTTPS": true}}, "Web": {"name:443": {"Handlers": {"/": {"Proxy":
+    "http://127.0.0.1:28100"}}}}}; {} when nothing is served."""
+    result = subprocess.run(["/usr/bin/tailscale", "serve", "status", "--json"], capture_output=True, text=True,
+                            timeout=30, check=False)
+    try:
+        value = json.loads(result.stdout or "{}")
+    except ValueError:
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def serve_target(status):
+    """Where https://<name>/ (port 443) is passed on to, or "" when nothing is served there."""
+    for host, site in (status.get("Web") or {}).items():
+        if host.endswith(":443"):
+            handler = ((site or {}).get("Handlers") or {}).get("/") or {}
+            return handler.get("Proxy") or handler.get("Path") or handler.get("Text") or "?"
+    if "443" in (status.get("TCP") or {}):
+        return "?"   # a TCP forward, not a web page
+    return ""
+
+
+def serve_https(status, port):
+    """"on": port 443 passes on to the panel; "off": nothing on 443; "other": something else is there."""
+    target = serve_target(status)
+    if not target:
+        return "off"
+    return "on" if re.fullmatch(r"https?://(127\.0\.0\.1|localhost):{}/?".format(port), target) else "other"
+
+
+def tailscale_https(action):
+    """Turns HTTPS for the panel on or off. Returns {"ok": True, "url"} or {"ok": False, "problem", …}."""
+    state = tailscale_state()
+    if state["state"] != "Running":
+        return {"ok": False, "problem": "not-connected"}
+    port = panel_port()
+    current = serve_https(serve_status(), port)
+    if action == "disable":
+        if current == "on":
+            run(["/usr/bin/tailscale", "serve", "--https=443", "off"], timeout=60)
+        return {"ok": True}
+    if current == "other":
+        return {"ok": False, "problem": "busy", "detail": serve_target(serve_status())}
+    if current == "on":
+        return {"ok": True, "url": "https://" + state["dnsName"]}
+    if not state["certDomains"]:
+        return {"ok": False, "problem": "https-off", "adminUrl": TAILSCALE_DNS_ADMIN}
+    try:
+        result = subprocess.run(["/usr/bin/tailscale", "serve", "--bg", "--https=443", "http://127.0.0.1:{}".format(port)],
+                                capture_output=True, text=True, timeout=60, check=False, stdin=subprocess.DEVNULL)
+        output, code = result.stdout + result.stderr, result.returncode
+    except subprocess.TimeoutExpired as exc:   # it waits when Tailscale wants a consent in the browser first
+        output = "".join(part.decode("utf-8", "replace") if isinstance(part, bytes) else part
+                         for part in (exc.stdout or "", exc.stderr or ""))
+        code = -1
+    if serve_https(serve_status(), port) == "on":
+        return {"ok": True, "url": "https://" + state["dnsName"]}
+    consent = re.search(r"https://login\.tailscale\.com/\S+", output)
+    if consent:
+        return {"ok": False, "problem": "consent", "consentUrl": consent.group(0)}
+    return {"ok": False, "problem": "failed", "detail": (output.strip() or "exit {}".format(code))[-1500:]}
+
+
+def tailscale_https_move(old_port):
+    """After the panel's port changed: HTTPS that passed on to the old port now goes to the new one."""
+    if not os.access("/usr/bin/tailscale", os.X_OK) or tailscale_state().get("state") != "Running":
+        return {"moved": False}
+    port = panel_port()
+    if old_port == port or serve_https(serve_status(), old_port) != "on":
+        return {"moved": False}
+    run(["/usr/bin/tailscale", "serve", "--bg", "--https=443", "http://127.0.0.1:{}".format(port)], timeout=60)
+    return {"moved": True}
 
 
 def tailscale_login():
@@ -1270,6 +1367,10 @@ def dispatch(args):
         return remove_app(args[1])
     if args == ["tailscale-login"]:
         return tailscale_login()
+    if len(args) == 2 and args[0] == "tailscale-https" and args[1] in ("enable", "disable"):
+        return tailscale_https(args[1])
+    if len(args) == 3 and args[0] == "tailscale-https" and args[1] == "move" and args[2].isdigit():
+        return tailscale_https_move(int(args[2]))
     if args == ["auto-updates"]:
         return auto_updates_status()
     if len(args) == 2 and args[0] == "auto-updates":

@@ -4,6 +4,14 @@
 
 ## Unreleased
 
+- **HTTPS through Tailscale:** on the Tailscale card, *HTTPS for this panel* makes the panel reachable at
+  `https://<server>.<tailnet>.ts.net` with a real certificate (`tailscale serve`; Tailscale renews it). If HTTPS
+  certificates are not allowed in the tailnet yet, it links to the admin console page where they are switched on; a
+  port 443 that already serves something else is left alone. It follows a port change and is turned off on uninstall.
+- Behind a proxy on the same server (Caddy, `tailscale serve`) the sign-in attempt limit now counts each client
+  separately (by the address the proxy passes on), instead of all of them together.
+- The Vaultwarden note gives the exact `tailscale serve` command, on port 8443 (443 is for the panel).
+
 ## 0.14.0 – 2026-12-04
 
 - For development: the page's script (`static/app.js`, almost 1900 lines) is split into one file per view plus

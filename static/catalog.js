@@ -108,13 +108,13 @@ const APP_CATALOG = [
       name: "Vaultwarden",
       summary: "Your own password manager, used with the free Bitwarden apps and browser extensions.",
       details: "Keeps your passwords on your server instead of a cloud service. The Bitwarden apps on the phone and in the browser connect to it.",
-      note: "The Bitwarden apps need HTTPS: the easiest way is Tailscale (tailscale serve). Over plain http only the server page itself opens.",
+      note: "The Bitwarden apps need HTTPS: the easiest way is Tailscale, on the server: sudo tailscale serve --bg --https=8443 http://127.0.0.1:8222 (port 443 is for this panel). Over plain http only the server page itself opens.",
     },
     hu: {
       name: "Vaultwarden",
       summary: "Saját jelszókezelő, az ingyenes Bitwarden appokkal és böngészőbővítményekkel.",
       details: "A jelszavaidat a saját szervereden tárolja felhő helyett. A telefonon és a böngészőben a Bitwarden appok csatlakoznak hozzá.",
-      note: "A Bitwarden appokhoz HTTPS kell: a legegyszerűbb a Tailscale-lel (tailscale serve). Sima http-n csak maga a szerveroldal nyílik meg.",
+      note: "A Bitwarden appokhoz HTTPS kell: a legegyszerűbb a Tailscale-lel, a szerveren: sudo tailscale serve --bg --https=8443 http://127.0.0.1:8222 (a 443-as port ennek a panelnek jut). Sima http-n csak maga a szerveroldal nyílik meg.",
     },
   },
   {

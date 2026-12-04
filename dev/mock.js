@@ -4,6 +4,7 @@
    Address parameters (http://127.0.0.1:8000/?lang=en#services):
      lang=hu|en        language                       sys=open        system services group open
      au=on|off|failed  automatic security updates     pw=off|temp|on  Wake-on-LAN of the wired card
+     ts=login|off|on   Tailscale: sign-in needed, connected (HTTPS off or on)
      after 1.5 s:  q=<text> search services · chip=<n> click a filter chip · open=<unit> open its details ·
                    rm=1 uninstall dialog · sysshow=1 show system services · install=<name> install a program ·
                    log=1 first log · aulog=1 automatic-update log · shutdown=1 (&wake=1) shutdown dialog ·
@@ -105,6 +106,7 @@
   2026-12-04 06:12:50,010 ERROR Installing the upgrades failed!
   2026-12-04 06:12:50,011 WARNING error message: 'E:Could not get lock'`;
   const PW_MODE = new URLSearchParams(location.search).get("pw") || "off";
+  const TS_MODE = new URLSearchParams(location.search).get("ts") || "login";
   const MOCK_POWER = {
     ethtool: true,
     rtc: { supported: true, alarm: null, localRtc: false },
@@ -131,7 +133,10 @@
           adguardhome: { installed: false, running: false },
           samba: { installed: true, running: true, share: "\\\\homeserver\\share", user: "alex" },
           fail2ban: { installed: false, running: false },
-          tailscale: { installed: true, running: true, state: "NeedsLogin", authUrl: "", ips: [], dnsName: "" },
+          tailscale: TS_MODE === "login" ? { installed: true, running: true, state: "NeedsLogin", authUrl: "", ips: [], dnsName: "" }
+            : { installed: true, running: true, state: "Running", authUrl: "", ips: ["100.101.102.103"],
+                dnsName: "homeserver.tail1234.ts.net", certDomains: true, https: TS_MODE === "on" ? "on" : "off",
+                httpsUrl: TS_MODE === "on" ? "https://homeserver.tail1234.ts.net" : "" },
           docker: { installed: true } }
       : path.startsWith("/api/remove-preview") ? { package: "samba", remove: ["samba", "samba-vfs-modules", "samba-dsdb-modules"], blocked: [] }
       : path.startsWith("/api/logs") ? { unit: "backup-nas.service", log: MOCK_LOG }

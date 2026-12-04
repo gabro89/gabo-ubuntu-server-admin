@@ -47,6 +47,9 @@ function appFacts(app, status) {
     facts.push([t("app_ts_state"), t(`ts_${status.state}`) === `ts_${status.state}` ? status.state : t(`ts_${status.state}`)]);
     if (status.ips && status.ips.length) facts.push([t("app_address"), status.ips[0]]);
     if (status.dnsName) facts.push(["DNS", status.dnsName]);
+    if (status.state === "Running" && status.https) {
+      facts.push([t("ts_https"), status.https === "on" ? status.httpsUrl : t(status.https === "other" ? "ts_https_other" : "ts_https_off")]);
+    }
   }
   if (app.kind === "docker" && status.folder) facts.push([t("app_folder"), status.folder]);
   return facts;
@@ -80,6 +83,15 @@ function appCard(app) {
       actions.append(open);
     }
     if (app.id === "tailscale" && status.state !== "Running") actions.append(actionButton(t("app_login"), "primary", tailscaleLogin));
+    if (app.id === "tailscale" && status.state === "Running") {
+      if (status.https === "on" && status.httpsUrl) {
+        const open = openLink(status.httpsUrl, `↗ ${t("ts_https_open")}`);
+        open.className = "button tiny primary";
+        actions.append(open, actionButton(t("ts_https_disable"), "secondary", () => tailscaleHttps(false)));
+      } else if (status.https === "off") {
+        actions.append(actionButton(t("ts_https_enable"), "primary", () => tailscaleHttps(true)));
+      }
+    }
     actions.append(actionButton(t("app_remove"), "danger-outline", () => removeApp(app)));
   }
   const site = document.createElement("a");
@@ -176,6 +188,43 @@ async function tailscaleLogin() {
     body.innerHTML = `<p class="error">${escapeHtml(t("ts_no_link"))}</p>`;
   }
   await askConfirm(t("ts_login_title"), body, t("close"));
+  await loadApps();
+}
+
+/* HTTPS for this panel at https://<name>.<tailnet>.ts.net (tailscale serve) */
+async function tailscaleHttps(enable) {
+  if (!enable) {
+    const body = document.createElement("p");
+    body.textContent = t("ts_https_off_body");
+    if (!(await askConfirm(t("ts_https_disable"), body, t("ts_https_disable"), true))) return;
+  }
+  let answer;
+  try {
+    answer = await post("/api/tailscale-https", { action: enable ? "enable" : "disable" });
+  } catch (error) {
+    notify(error.message, true);
+    return;
+  }
+  if (answer.ok) {
+    notify(enable ? t("ts_https_done", answer.url || "") : t("ts_https_stopped"));
+    await loadApps();
+    return;
+  }
+  const body = document.createElement("div");
+  const link = answer.adminUrl || answer.consentUrl;
+  const text = {
+    "not-connected": t("ts_https_not_connected"),
+    "https-off": t("ts_https_need_certs"),
+    consent: t("ts_https_consent"),
+    busy: t("ts_https_busy", answer.detail || "?"),
+  }[answer.problem] || t("ts_https_failed", answer.detail || "");
+  body.innerHTML = `<p>${escapeHtml(text)}</p>`;
+  if (link) {
+    const open = openLink(link, `↗ ${t(answer.adminUrl ? "ts_https_admin_open" : "ts_https_consent_open")}`);
+    open.className = "button primary";
+    body.append(open);
+  }
+  await askConfirm(t("ts_https_title"), body, t("close"));
   await loadApps();
 }
 
