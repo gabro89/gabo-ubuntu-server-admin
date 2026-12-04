@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+## 0.5.0 – 2026-12-04
+
 - **System status** card under the server name: CPU use with the load average, memory, swap, uptime and temperature,
   plus a bar for each disk (yellow above 80 %, red above 90 %). It refreshes every 10 seconds while the tab is visible.
 - **Ports** card: the listening TCP ports with the program and service behind them, and whether they are reachable
