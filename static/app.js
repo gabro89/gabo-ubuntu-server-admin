@@ -14,6 +14,8 @@ const state = {
   job: null,
   jobPoll: null,
   selfUpdating: false,
+  filterText: "",
+  filterKind: "all",
 };
 
 class ApiError extends Error {
@@ -122,9 +124,30 @@ function rememberGroup(group, open) {
   try { localStorage.setItem(`gsa.services.${group.id}`, open ? "open" : "closed"); } catch { /* private mode */ }
 }
 
+/* quick filters: [id, label key, test] */
+const SERVICE_FILTERS = [
+  ["all", "f_all", () => true],
+  ["active", "f_active", (service) => service.active === "active"],
+  ["stopped", "f_stopped", (service) => service.active === "inactive"],
+  ["failed", "f_failed", (service) => service.active === "failed"],
+  ["updates", "f_updates", (service) => Boolean(service.newVersion)],
+  ["enabled", "f_enabled", (service) => service.enabled],
+];
+
+const isFiltering = () => state.filterText.trim() !== "" || state.filterKind !== "all";
+
+function matchesSearch(service) {
+  const words = state.filterText.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return true;
+  const text = [service.unit, service.description, service.summary, service.package].join(" ").toLowerCase();
+  return words.every((word) => text.includes(word));
+}
+
 function renderServices() {
   const container = $("#services");
+  renderFailedAlert();
   if (state.servicesError) {
+    $("#svc-filters").replaceChildren();
     container.innerHTML = `<p class="error">${escapeHtml(state.servicesError)}</p>`;
     return;
   }
@@ -136,30 +159,81 @@ function renderServices() {
     container.innerHTML = `<p class="muted">${escapeHtml(t("no_services"))}</p>`;
     return;
   }
+  const searched = state.services.filter(matchesSearch);
+  renderFilterChips(searched);
+  const test = (SERVICE_FILTERS.find(([id]) => id === state.filterKind) || SERVICE_FILTERS[0])[2];
+  const shown = searched.filter(test);
   container.replaceChildren(...SERVICE_GROUPS.map((group) => serviceGroup(
-    group, state.services.filter((service) => (service.group || "system") === group.id),
+    group,
+    shown.filter((service) => (service.group || "system") === group.id),
+    state.services.filter((service) => (service.group || "system") === group.id),
   )));
 }
 
-function serviceGroup(group, services) {
+function renderFilterChips(searched) {
+  const chips = SERVICE_FILTERS.map(([id, label, test]) => {
+    const count = searched.filter(test).length;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = `chip${state.filterKind === id ? " active" : ""}${id === "failed" && count ? " danger" : ""}`;
+    button.setAttribute("aria-pressed", String(state.filterKind === id));
+    button.innerHTML = `${escapeHtml(t(label))} <span>${count}</span>`;
+    button.addEventListener("click", () => {
+      state.filterKind = state.filterKind === id && id !== "all" ? "all" : id;
+      renderServices();
+    });
+    return button;
+  });
+  $("#svc-filters").replaceChildren(...chips);
+}
+
+function renderFailedAlert() {
+  const alert = $("#failed-alert");
+  const failed = (state.services || []).filter((service) => service.active === "failed");
+  alert.classList.toggle("hidden", failed.length === 0);
+  if (!failed.length) return;
+  alert.innerHTML = `<span>⚠ ${escapeHtml(t("svc_failed_alert", failed.length))}
+    <strong>${failed.map((service) => escapeHtml(service.unit)).join(", ")}</strong></span>`;
+  const show = document.createElement("button");
+  show.type = "button";
+  show.className = "button tiny secondary";
+  show.textContent = t("svc_failed_show");
+  show.addEventListener("click", () => {
+    state.filterKind = "failed";
+    state.filterText = "";
+    $("#svc-search").value = "";
+    renderServices();
+  });
+  alert.append(show);
+}
+
+/* failed services first, then the helper's order (enabled ones first, by name) */
+const failedFirst = (services) => [...services].sort((a, b) => (b.active === "failed") - (a.active === "failed"));
+
+function serviceGroup(group, services, all) {
   const details = document.createElement("details");
   details.className = "svc-group";
-  details.open = groupIsOpen(group);
-  details.addEventListener("toggle", () => rememberGroup(group, details.open));
-  const updatable = services.filter((service) => service.newVersion).length;
+  const filtering = isFiltering();
+  // while filtering, groups with matches open by themselves; that is not remembered as the user's choice
+  details.open = filtering ? services.length > 0 : groupIsOpen(group);
+  details.addEventListener("toggle", () => { if (!isFiltering()) rememberGroup(group, details.open); });
+  const updatable = all.filter((service) => service.newVersion).length;
+  const failed = all.filter((service) => service.active === "failed").length;
   const summary = document.createElement("summary");
   summary.innerHTML = `<span class="svc-group-title">${escapeHtml(t(group.title))}</span>
-    <span class="count">${services.length}</span>
+    <span class="count">${filtering ? `${services.length} / ${all.length}` : all.length}</span>
+    ${failed ? `<span class="badge bad">${escapeHtml(t("svc_failed_badge", failed))}</span>` : ""}
     ${updatable ? `<span class="badge good">${escapeHtml(t("svc_updatable", updatable))}</span>` : ""}
     <small>${escapeHtml(t(group.hint))}</small>`;
   details.append(summary);
   if (!services.length) {
     const empty = document.createElement("p");
     empty.className = "muted svc-empty";
-    empty.textContent = t("svc_empty");
+    empty.textContent = t(filtering ? "svc_no_match" : "svc_empty");
     details.append(empty);
     return details;
   }
+  services = failedFirst(services);
   const wrap = document.createElement("div");
   wrap.className = "table-wrap";
   const table = document.createElement("table");
@@ -197,7 +271,7 @@ function serviceRows(service) {
   const name = document.createElement("td");
   const title = document.createElement("div");
   title.className = "svc-name";
-  title.innerHTML = `<strong>${escapeHtml(service.unit)}</strong>`;
+  title.innerHTML = `<strong title="${escapeHtml(service.unit)}">${escapeHtml(service.unit)}</strong>`;
   const infoButton = document.createElement("button");
   infoButton.type = "button";
   infoButton.className = "info-button";
@@ -230,9 +304,14 @@ function serviceRows(service) {
   const boot = document.createElement("td");
   boot.innerHTML = `<span class="badge ${service.enabled ? "good" : "neutral"}">${escapeHtml(t(service.enabled ? "enabled" : "disabled"))}</span>`;
   const active = document.createElement("td");
-  active.innerHTML = `<span class="badge ${service.active === "active" ? "good" : "neutral"}">${escapeHtml(service.active)}</span>`;
-  const actions = document.createElement("td");
+  const failed = service.active === "failed";
+  const stateClass = service.active === "active" ? "good" : failed ? "bad" : "neutral";
+  active.innerHTML = `<span class="badge ${stateClass}">${escapeHtml(failed ? t("st_failed_unit") : service.active)}</span>`;
+  if (failed) row.classList.add("failed");
+  const actionsCell = document.createElement("td");
+  const actions = document.createElement("div");
   actions.className = "service-actions";
+  actionsCell.append(actions);
   const list = service.enabled ? ["start", "restart", "stop", "disable"] : ["enable", "start", "restart", "stop"];
   for (const action of list) {
     const button = document.createElement("button");
@@ -243,8 +322,39 @@ function serviceRows(service) {
     button.addEventListener("click", () => runServiceAction(action, service.unit));
     actions.append(button);
   }
-  row.append(name, version, boot, active, actions);
+  const logs = document.createElement("button");
+  logs.type = "button";
+  logs.className = `button tiny ${failed ? "danger" : "secondary"}`;
+  logs.textContent = t("act_logs");
+  logs.addEventListener("click", () => openLogs(service.unit));
+  actions.append(logs);
+  row.append(name, version, boot, active, actionsCell);
   return [row, infoRow];
+}
+
+/* ------------------------------------------------------------------ service log */
+async function openLogs(unit) {
+  const dialog = $("#log-dialog");
+  dialog.dataset.unit = unit;
+  $("#log-title").textContent = unit;
+  if (!dialog.open) dialog.showModal();
+  await loadLogs();
+}
+
+async function loadLogs() {
+  const unit = $("#log-dialog").dataset.unit;
+  const output = $("#log-output");
+  output.classList.remove("error");
+  output.textContent = t("logs_loading");
+  try {
+    const { log } = await request(`/api/logs?unit=${encodeURIComponent(unit)}`);
+    const text = (log || "").trim();
+    output.textContent = !text || text === "-- No entries --" ? t("logs_empty") : text;
+    output.scrollTop = output.scrollHeight;
+  } catch (error) {
+    output.classList.add("error");
+    output.textContent = error.message;
+  }
 }
 
 function renderPackages() {
@@ -463,6 +573,15 @@ for (const button of document.querySelectorAll("[data-lang]")) {
   button.addEventListener("click", () => setLang(button.dataset.lang, true));
 }
 $("#refresh-services").addEventListener("click", loadServices);
+$("#svc-search").addEventListener("input", (event) => {
+  state.filterText = event.target.value;
+  renderServices();
+});
+$("#log-refresh").addEventListener("click", loadLogs);
+$("#log-close").addEventListener("click", () => $("#log-dialog").close());
+$("#log-dialog").addEventListener("click", (event) => {
+  if (event.target === event.currentTarget) event.currentTarget.close();   // a click on the backdrop
+});
 $("#reboot").addEventListener("click", () => {
   if (window.confirm(t("reboot_confirm"))) startJob("/api/reboot");
 });

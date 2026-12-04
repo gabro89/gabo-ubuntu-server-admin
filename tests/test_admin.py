@@ -82,6 +82,27 @@ class ServiceValidationTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 admin_helper.checked_service("ssh.service;id")
 
+    def test_failed_units_are_read_with_or_without_the_bullet(self):
+        units = {"a.service": {}, "b.service": {}}
+        admin_helper.apply_unit_states(units, (
+            "a.service loaded failed failed Broken thing\n"
+            "● b.service loaded active running Working thing\n"
+        ))
+        self.assertEqual(units["a.service"]["active"], "failed")
+        self.assertEqual(units["a.service"]["description"], "Broken thing")
+        self.assertEqual(units["b.service"]["active"], "active")
+        self.assertEqual(units["b.service"]["sub"], "running")
+
+    def test_logs_are_allowed_for_the_own_service_but_changes_are_not(self):
+        with mock.patch.object(admin_helper, "service_inventory", return_value=[
+            {"unit": admin_helper.APP_UNIT},
+        ]):
+            self.assertEqual(admin_helper.known_service(admin_helper.APP_UNIT), admin_helper.APP_UNIT)
+            with self.assertRaises(ValueError):
+                admin_helper.checked_service(admin_helper.APP_UNIT)
+            with self.assertRaises(ValueError):
+                admin_helper.known_service("../etc/passwd.service")
+
     def test_admin_service_cannot_be_modified(self):
         with mock.patch.object(admin_helper, "service_inventory", return_value=[
             {"unit": admin_helper.APP_UNIT},

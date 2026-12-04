@@ -4,6 +4,12 @@
 
 ## Unreleased
 
+- Search the services by name or description, and filter them: running, stopped, failed, can be updated, starts at boot.
+  Groups with matches open by themselves while filtering.
+- Failed services are listed first, in red, with a warning above the list ("Show them" filters to them).
+  Fixed: failed services were shown as "unknown", because `systemctl` marks their line with a "●".
+- **Log** button for every service (the app's own too): the last 200 lines of its journal in a window.
+
 ## 0.3.0 – 2026-12-04
 
 - Services come in two folding groups: *Installed programs* (open) and *System services* (folded). The system ones

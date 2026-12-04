@@ -366,6 +366,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
             except Exception as exc:  # noqa: BLE001 – package facts are extra; the list must still load
                 print("Package details unavailable: {!r}".format(exc), file=sys.stderr, flush=True)
             return self.send_json(200, services)
+        if path == "/api/logs":
+            unit = (query.get("unit") or [""])[0]
+            if len(unit) > 256 or not unit.endswith(".service"):
+                raise ApiError(400, "invalid_unit", "Invalid service unit.")
+            try:
+                return self.send_json(200, {"unit": unit, "log": helper_call("logs", unit, timeout=90)})
+            except (RuntimeError, OSError, subprocess.TimeoutExpired) as exc:
+                raise ApiError(502, "helper_failed", str(exc))
         if path == "/api/job":
             with JOB_LOCK:
                 return self.send_json(200, {"job": JOB})

@@ -97,6 +97,9 @@ Commands that need root ask for sudo by themselves. Settings are stored in `/etc
 - Lists systemd services in two folding groups: **installed programs** (software installed after the base system,
   and your own services) and **system services** (part of the Ubuntu base system). Each shows its package version,
   whether an update is available, and with ⓘ a few sentences about what the program is (from its package description).
+- Search by name or description, and quick filters: running, stopped, failed, can be updated, starts at boot.
+- Failed services are listed first in red, with a warning above the list.
+- **Log** button: the last 200 lines of a service's journal, to see why it stopped.
 - Starts, stops, restarts, enables or disables a service. The app's own service is protected.
 - Checks the Ubuntu package repositories and installs the available upgrades (`apt-get upgrade`, not a distribution upgrade).
 - Shows when a restart is needed after updates, and reboots the server after a confirmation.

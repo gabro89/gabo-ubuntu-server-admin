@@ -57,6 +57,8 @@ jobs:
           own = services["gabo-server-admin.service"]
           assert own["group"] == "installed" and own["package"] == "", own
           PY
+          curl -fsS -b jar "$BASE/api/logs?unit=gabo-server-admin.service" | grep -q 'listening on'
+          curl -sS -o /dev/null -w '%{http_code}' -b jar "$BASE/api/logs?unit=nope.service" | grep -q 502
           curl -fsS "$BASE/" | grep -q 'i18n.js'
           curl -fsS "$BASE/i18n.js" | grep -q 'Bejelentkezés'
       - name: Service action through the root helper

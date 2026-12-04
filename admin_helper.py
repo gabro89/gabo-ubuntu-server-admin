@@ -8,6 +8,7 @@ import subprocess
 import sys
 
 APP_UNIT = "gabo-server-admin.service"
+LOG_LINES = 200
 SERVICE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.@:-]{0,254}\.service$")
 
 
@@ -29,12 +30,9 @@ def service_inventory():
         if len(fields) >= 2 and fields[0].endswith(".service"):
             units[fields[0]] = {"unit": fields[0], "enabled": fields[1] in ("enabled", "enabled-runtime"), "enablement": fields[1]}
 
-    active = run(["/usr/bin/systemctl", "list-units", "--type=service", "--all", "--no-pager", "--no-legend"])
-    for line in active.stdout.splitlines():
-        fields = line.split(None, 4)
-        if len(fields) >= 4 and fields[0] in units:
-            units[fields[0]]["active"] = fields[2]
-            units[fields[0]]["description"] = fields[4] if len(fields) == 5 else ""
+    # --plain: without it failed units start with a "●" mark and would not be recognised
+    active = run(["/usr/bin/systemctl", "list-units", "--type=service", "--all", "--plain", "--no-pager", "--no-legend"])
+    apply_unit_states(units, active.stdout)
     for item in units.values():
         item.setdefault("active", "unknown")
         item.setdefault("description", "")
@@ -42,12 +40,37 @@ def service_inventory():
     return sorted(units.values(), key=lambda item: (not item["enabled"], item["unit"].casefold()))
 
 
-def checked_service(unit):
-    if not SERVICE_RE.fullmatch(unit) or unit == APP_UNIT:
-        raise ValueError("Invalid or protected service unit.")
+def apply_unit_states(units, text):
+    """Fills active state and description from `systemctl list-units` output (UNIT LOAD ACTIVE SUB DESCRIPTION)."""
+    for line in text.splitlines():
+        fields = line.lstrip("●*× ").split(None, 4)
+        if len(fields) >= 4 and fields[0] in units:
+            units[fields[0]]["active"] = fields[2]
+            units[fields[0]]["sub"] = fields[3]
+            units[fields[0]]["description"] = fields[4] if len(fields) == 5 else ""
+
+
+def known_service(unit):
+    if not SERVICE_RE.fullmatch(unit):
+        raise ValueError("Invalid service unit.")
     if unit not in {item["unit"] for item in service_inventory()}:
         raise ValueError("Unknown service unit.")
     return unit
+
+
+def checked_service(unit):
+    """A unit that may be changed: known, and not this application's own service."""
+    if unit == APP_UNIT:
+        raise ValueError("Invalid or protected service unit.")
+    return known_service(unit)
+
+
+def service_logs(unit):
+    """The last lines of a service's journal (reading only, so the app's own service is allowed too)."""
+    return run(
+        ["/usr/bin/journalctl", "-u", known_service(unit), "-n", str(LOG_LINES), "--no-pager", "-o", "short-iso", "--no-hostname"],
+        timeout=60,
+    ).stdout[-80000:]
 
 
 def check_package_updates():
@@ -73,6 +96,8 @@ def dispatch(args):
             ["/usr/bin/apt-get", "-o", "Dpkg::Options::=--force-confold", "upgrade", "-y"],
             timeout=2 * 60 * 60,
         ).stdout[-12000:]
+    if len(args) == 2 and args[0] == "logs":
+        return service_logs(args[1])
     if args == ["reboot"]:
         return run(["/usr/bin/systemctl", "reboot"], timeout=30).stdout
     if len(args) == 3 and args[0] == "service":

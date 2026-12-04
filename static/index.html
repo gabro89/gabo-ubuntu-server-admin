@@ -55,8 +55,27 @@
           </div>
           <button id="refresh-services" class="button secondary" type="button" data-i18n="refresh">Refresh</button>
         </div>
+        <div id="failed-alert" class="alert hidden" role="status"></div>
+        <div class="svc-toolbar">
+          <input id="svc-search" type="search" autocomplete="off" data-i18n-placeholder="svc_search_ph" placeholder="Search by name or description…">
+          <div id="svc-filters" class="chips" role="group"></div>
+        </div>
         <div id="services"><p class="muted" data-i18n="loading_services">Loading services…</p></div>
       </section>
+
+      <dialog id="log-dialog" class="log-dialog">
+        <div class="log-body">
+        <div class="section-heading">
+          <div><p class="eyebrow" data-i18n="logs_eyebrow">SERVICE LOG</p><h2 id="log-title"></h2></div>
+          <div class="actions">
+            <button id="log-refresh" class="button secondary tiny" type="button" data-i18n="refresh">Refresh</button>
+            <button id="log-close" class="button secondary tiny" type="button" data-i18n="close">Close</button>
+          </div>
+        </div>
+        <p class="muted" data-i18n="logs_hint">The last 200 lines of the service's journal, newest at the bottom.</p>
+        <pre id="log-output" class="output log-output"></pre>
+        </div>
+      </dialog>
 
       <section class="grid">
         <article class="card">
