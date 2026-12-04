@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+## 0.4.0 – 2026-12-04
+
 - Search the services by name or description, and filter them: running, stopped, failed, can be updated, starts at boot.
   Groups with matches open by themselves while filtering.
 - Failed services are listed first, in red, with a warning above the list ("Show them" filters to them).
