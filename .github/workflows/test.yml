@@ -85,6 +85,16 @@ jobs:
           curl -sS -o /dev/null -w '%{http_code}' -b jar "$BASE/api/logs?unit=nope.service" | grep -q 502
           curl -fsS "$BASE/" | grep -q 'i18n.js'
           curl -fsS "$BASE/i18n.js" | grep -q 'Bejelentkezés'
+      - name: Host header check (against DNS rebinding)
+        run: |
+          IP="$(hostname -I | awk '{print $1}')"   # not from localhost: that is let through as an HTTPS proxy
+          code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
+          test "$(code "http://$IP:28100/")" = 200
+          test "$(code -H "Host: $(hostname):28100" "http://$IP:28100/")" = 200
+          test "$(code -H 'Host: evil.example.com' "http://$IP:28100/")" = 421
+          test "$(code -H 'Host: evil.example.com' -H 'Content-Type: application/json' -d '{}' "http://$IP:28100/api/login")" = 421
+          test "$(code -H 'Host: evil.example.com' "$BASE/")" = 200
+          sudo journalctl -u gabo-server-admin -n 5 --no-pager | grep -q "Refused a request for host 'evil.example.com'"
       - name: Service action through the root helper
         run: |
           CSRF="$(curl -fsS -b jar "$BASE/api/status" | python3 -c 'import json,sys; print(json.load(sys.stdin)["csrf"])')"
@@ -280,9 +290,13 @@ jobs:
           curl -fsS -b jar "$BASE/api/selfupdate" | grep -q '"done": true'
       - name: Reinstall keeps the settings
         run: |
+          echo 'GSA_ALLOWED_HOSTS=admin.example.com' | sudo tee -a /etc/gabo-server-admin.env
           sudo bash /opt/gabo-ubuntu-server-admin/install.sh --yes
           sudo grep -q '^GSA_PORT=28100' /etc/gabo-server-admin.env
+          sudo grep -q '^GSA_ALLOWED_HOSTS=admin.example.com' /etc/gabo-server-admin.env
           curl -fsS -b jar "$BASE/api/status" | grep -q '"authenticated": true'
+          IP="$(hostname -I | awk '{print $1}')"
+          test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: admin.example.com' "http://$IP:28100/")" = 200
       # last: switching on may start the daily apt job at once, and its lock would get in the way of other steps
       - name: Automatic security updates
         run: |

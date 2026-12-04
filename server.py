@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import http.cookies
 import http.server
+import ipaddress
 import json
 import os
 import re
@@ -37,6 +38,10 @@ WAKE_MAX_SECONDS = 366 * 86400
 TIMER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.@:-]{0,254}\.timer$")
 CONTAINER_ACTIONS = {"start", "stop", "restart", "update", "remove"}
 COOKIE_SECURE = os.environ.get("GSA_COOKIE_SECURE", "1") != "0"
+# Host names the page may be opened by, besides IP addresses and this server's own name (see host_allowed); "*": any
+ALLOWED_HOSTS = frozenset(name.lower().rstrip(".") for name in re.split(r"[\s,]+", os.environ.get("GSA_ALLOWED_HOSTS", ""))
+                          if name)
+ENV_FILE = "/etc/gabo-server-admin.env"
 LANG = os.environ.get("GSA_LANG", "en") if os.environ.get("GSA_LANG") in ("en", "hu") else "en"
 UPDATE_CHECK = os.environ.get("GSA_UPDATE_CHECK", "1").strip().lower() not in ("0", "no", "false", "off")
 REPO = os.environ.get("GSA_REPO", "gabro89/gabo-ubuntu-server-admin").strip()
@@ -288,6 +293,44 @@ def login_delay(ip):
     return 0
 
 
+LOCAL_SUFFIXES = ("", ".local", ".lan", ".home", ".home.lan", ".home.arpa", ".localdomain", ".internal", ".fritz.box")
+
+
+def host_name(header):
+    """The name in a Host header, lower case, without the port: "Server:8080" → "server", "[::1]:28100" → "::1"."""
+    value = header.strip().lower()
+    if value.startswith("["):
+        value = value[1:].split("]", 1)[0]
+    elif value.count(":") == 1:
+        value = value.split(":", 1)[0]
+    return value.rstrip(".")
+
+
+def host_allowed(header, peer, machine, allowed=ALLOWED_HOSTS):
+    """Against DNS rebinding: a page on someone else's site must not reach the panel through a name that its owner
+    pointed at this server. Allowed: any IP address, localhost, this server's own name (also with the usual home
+    network endings and as a Tailscale name), and the names in GSA_ALLOWED_HOSTS. A request from this server itself
+    is always allowed: that is an HTTPS proxy in front of the panel (it passes on its own public name)."""
+    try:
+        address = ipaddress.ip_address(peer)
+        if address.is_loopback or (address.version == 6 and address.ipv4_mapped and address.ipv4_mapped.is_loopback):
+            return True
+    except ValueError:
+        pass
+    if "*" in allowed or not header:   # browsers always send Host; an empty one is not a rebinding attack
+        return True
+    name = host_name(header)
+    try:
+        ipaddress.ip_address(name)
+        return True
+    except ValueError:
+        pass
+    short = machine.lower().split(".", 1)[0]
+    return (name == "localhost" or name in allowed or name == machine.lower()
+            or name in {short + suffix for suffix in LOCAL_SUFFIXES}
+            or bool(re.fullmatch(re.escape(short) + r"\.[a-z0-9-]+\.ts\.net", name)))
+
+
 class Handler(http.server.BaseHTTPRequestHandler):
     server_version = "GaboServerAdmin"
     sys_version = ""
@@ -362,7 +405,36 @@ class Handler(http.server.BaseHTTPRequestHandler):
         secure = "; Secure" if COOKIE_SECURE else ""
         return "gsa_session={}; Path=/; HttpOnly; SameSite=Strict; Max-Age={}{}".format(value, max_age, secure)
 
+    def host_rejected(self):
+        """Answers 421 and returns True when the Host header is not one the panel may be opened by."""
+        header = self.headers.get("Host", "")
+        if host_allowed(header, self.client_address[0], socket.gethostname()):
+            return False
+        name = host_name(header)
+        print("Refused a request for host {!r} from {}. If that name is yours, add it to GSA_ALLOWED_HOSTS in {} and "
+              "restart: sudo systemctl restart gabo-server-admin".format(name, self.client_address[0], ENV_FILE),
+              file=sys.stderr, flush=True)
+        if LANG == "hu":
+            text = ("A panel ezen a néven nem nyitható meg: {0}\n\nNyisd meg a szerver IP-címével vagy a nevével. Ha ez a név "
+                    "a tiéd, vedd fel a szerveren a {1} fájlba:\n    GSA_ALLOWED_HOSTS={0}\nmajd: sudo systemctl restart "
+                    "gabo-server-admin\n")
+        else:
+            text = ("The panel cannot be opened by this name: {0}\n\nOpen it by the server's IP address or name. If this name "
+                    "is yours, add it on the server to {1}:\n    GSA_ALLOWED_HOSTS={0}\nthen: sudo systemctl restart "
+                    "gabo-server-admin\n")
+        body = text.format(name, ENV_FILE).encode("utf-8")
+        self.send_response(421)
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self._security_headers()
+        self.end_headers()
+        self.wfile.write(body)
+        return True
+
     def do_GET(self):
+        if self.host_rejected():
+            return
         path = urllib.parse.urlsplit(self.path).path
         if path in STATIC_FILES:
             filename, content_type = STATIC_FILES[path]
@@ -483,6 +555,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         raise ApiError(404, "not_found", "Not found.")
 
     def do_POST(self):
+        if self.host_rejected():
+            return
         path = urllib.parse.urlsplit(self.path).path
         try:
             data = self.read_json()

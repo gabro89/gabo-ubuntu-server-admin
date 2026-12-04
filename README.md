@@ -61,6 +61,8 @@ admin.example.com {
 
 Running `sudo gabo-server-admin config` later sets it back to the home network unless you pass the same options.
 
+A proxy on another machine (or in a Docker container) needs its name in `GSA_ALLOWED_HOSTS` (see [Security](#security)).
+
 ## Update
 
 ```bash
@@ -148,6 +150,18 @@ This application performs privileged system administration, so:
   own fixed catalog (the page only sends a program's name; the commands, images and settings are in the helper).
   It does not expose a shell or arbitrary command execution.
 - App updates go through the systemd path unit described above, not through the helper.
+- The page opens only by an IP address, `localhost` or the server's own name (also as `name.local`, `name.lan` and
+  the like, and as its Tailscale name). Any other name gets *421*: a web page elsewhere cannot point a name of its own
+  at the server and reach the panel through your browser (DNS rebinding). Requests from the server itself (an HTTPS
+  proxy in front of it) are let through. To open it by another name of yours, add it to `/etc/gabo-server-admin.env`,
+  then run `sudo systemctl restart gabo-server-admin`:
+
+  ```bash
+  GSA_ALLOWED_HOSTS=admin.example.com,nas.home    # several names: separated by commas; * switches the check off
+  ```
+
+  A refused name is also written to the log (`journalctl -u gabo-server-admin`). The setting stays on update and
+  reinstall.
 
 On the home network the browser talks plain HTTP to it, so use it only on a network you trust, and never forward
 the port to the internet on your router. To reach it from outside, use a VPN (Tailscale, WireGuard).
