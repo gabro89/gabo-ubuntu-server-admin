@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+## 0.14.0 – 2026-12-04
+
 - For development: the page's script (`static/app.js`, almost 1900 lines) is split into one file per view plus
   `core.js` (shared) and `app.js` (starts the page). Nothing changes on the page. A test checks that the server serves
   every file and that `index.html` loads the scripts in the right order.
