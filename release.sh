@@ -93,7 +93,7 @@ for c in python3 python py; do
   if command -v "$c" >/dev/null 2>&1 && "$c" -c 'import sys' >/dev/null 2>&1; then PY="$c"; break; fi
 done
 if [ -n "$PY" ]; then
-  for f in server.py admin_helper.py; do
+  for f in server.py admin_helper.py packages.py; do
     "$PY" -c "import ast,sys; ast.parse(open(sys.argv[1],encoding='utf-8').read())" "$f" || die "$f has a syntax error."
   done
   step "Running the tests…"

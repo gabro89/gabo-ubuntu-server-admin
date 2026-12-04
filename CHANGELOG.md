@@ -4,6 +4,12 @@
 
 ## Unreleased
 
+- Services come in two folding groups: *Installed programs* (open) and *System services* (folded). The system ones
+  are those that belong to the Ubuntu base system (`ubuntu-server`, `ubuntu-minimal` and the required packages,
+  with what they pull in); everything else, and services without a package, count as installed.
+- Each service shows the version of its package and, in green, the new version when an update is available.
+- ⓘ next to a service tells what the program is, from its package description (tooltip, or tap to open).
+
 ## 0.2.1 – 2026-12-04
 
 - The setup wizard is set up for the home network and asks fewer questions: no more questions about where it is

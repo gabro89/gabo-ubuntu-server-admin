@@ -55,15 +55,7 @@
           </div>
           <button id="refresh-services" class="button secondary" type="button" data-i18n="refresh">Refresh</button>
         </div>
-        <div class="table-wrap">
-          <table>
-            <thead><tr>
-              <th data-i18n="col_service">Service</th><th data-i18n="col_boot">Boot</th>
-              <th data-i18n="col_status">Status</th><th data-i18n="col_actions">Actions</th>
-            </tr></thead>
-            <tbody id="services"><tr><td colspan="4" class="muted" data-i18n="loading_services">Loading services…</td></tr></tbody>
-          </table>
-        </div>
+        <div id="services"><p class="muted" data-i18n="loading_services">Loading services…</p></div>
       </section>
 
       <section class="grid">
@@ -101,7 +93,7 @@
       </section>
       <p id="notice" class="message hidden" role="status"></p>
     </div>
-    <footer><span id="version"></span><span data-i18n="footer_note">Use only on a trusted network or behind HTTPS.</span></footer>
+    <footer><span id="version"></span><span data-i18n="footer_note">Use it only on your home network.</span></footer>
   </main>
   <script src="/i18n.js" defer></script>
   <script src="/app.js" defer></script>

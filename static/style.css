@@ -85,3 +85,36 @@ footer { padding: 4px 2px 18px; color: var(--muted); font-size: .76rem; }
 .badge-button:hover { filter: brightness(1.15); }
 .link { align-self: center; color: var(--blue); font-size: .88rem; }
 .cmd { margin: 8px 0 0; padding: 9px 12px; border-radius: 8px; background: #0c111b; color: #c0cde0; font: .8rem/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; overflow-x: auto; }
+
+.svc-group { margin-top: 14px; border: 1px solid var(--line); border-radius: 10px; background: rgba(12, 17, 27, .35); }
+.svc-group > summary { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 12px 14px; cursor: pointer; list-style: none; user-select: none; }
+.svc-group > summary::-webkit-details-marker { display: none; }
+.svc-group > summary::before { content: "▸"; width: 1em; color: var(--blue); transition: transform .15s ease; }
+.svc-group[open] > summary::before { transform: rotate(90deg); }
+.svc-group > summary:hover { background: rgba(112, 167, 255, .06); }
+.svc-group > summary small { flex-basis: 100%; padding-left: calc(1em + 10px); }
+.svc-group-title { font-weight: 700; }
+.count { border-radius: 99px; padding: 1px 8px; background: #31415a; color: #d3def0; font-size: .75rem; }
+.svc-group .table-wrap { padding: 0 6px 6px; }
+.svc-empty { margin: 0; padding: 0 14px 14px; }
+.svc-name { display: flex; align-items: center; gap: 6px; }
+.info-button { border: 0; padding: 0 2px; background: none; color: var(--blue); cursor: help; font-size: 1rem; line-height: 1; }
+.info-button:hover, .info-button[aria-expanded="true"] { color: var(--text); }
+.info-row td { border-top: 0; padding-top: 0; color: #c0cde0; font-size: .85rem; white-space: pre-wrap; }
+tr.info-open td { padding-bottom: 6px; }
+.svc-version { white-space: nowrap; }
+.svc-version code { color: #c0cde0; font: .78rem ui-monospace, SFMono-Regular, Consolas, monospace; }
+.svc-version .badge { margin-left: 6px; }
+.svc-group table { table-layout: fixed; min-width: 900px; }
+.svc-group th:nth-child(1) { width: 27%; }
+.svc-group th:nth-child(2) { width: 17%; }
+.svc-group th:nth-child(3) { width: 11%; }
+.svc-group th:nth-child(4) { width: 8%; }
+.svc-group th:nth-child(5) { width: 37%; }
+.svc-group td:first-child { min-width: 0; }
+.svc-group td small { max-width: 100%; }
+.svc-name strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.svc-version { white-space: normal; overflow-wrap: anywhere; }
+.svc-version .badge { margin: 3px 0 0; }
+.svc-version code { display: block; }
+.svc-group { min-width: 0; max-width: 100%; }

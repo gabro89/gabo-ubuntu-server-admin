@@ -12,7 +12,7 @@ jobs:
       - uses: actions/checkout@v5
       - name: Python syntax and unit tests
         run: |
-          python3 -m py_compile server.py admin_helper.py
+          python3 -m py_compile server.py admin_helper.py packages.py
           python3 -m unittest discover -s tests -v
       - name: JavaScript syntax
         run: for f in static/*.js; do node --check "$f"; done
@@ -46,7 +46,17 @@ jobs:
           curl -fsS -b jar "$BASE/api/status" | tee s.json
           grep -q "\"version\": \"$(cat VERSION)\"" s.json
           grep -q '"selfupdate": true' s.json
-          curl -fsS -b jar "$BASE/api/services" | grep -q '"ssh.service"\|"cron.service"'
+          curl -fsS -b jar "$BASE/api/services" > services.json
+          grep -q '"ssh.service"\|"cron.service"' services.json
+          python3 - <<'PY'
+          import json
+          services = {s["unit"]: s for s in json.load(open("services.json"))}
+          cron = services["cron.service"]
+          print(cron)
+          assert cron["group"] == "system" and cron["package"] == "cron" and cron["version"] and cron["summary"], cron
+          own = services["gabo-server-admin.service"]
+          assert own["group"] == "installed" and own["package"] == "", own
+          PY
           curl -fsS "$BASE/" | grep -q 'i18n.js'
           curl -fsS "$BASE/i18n.js" | grep -q 'Bejelentkezés'
       - name: Service action through the root helper

@@ -18,7 +18,9 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent
+import packages
+
+ROOT =Path(__file__).resolve().parent
 STATIC = ROOT / "static"
 VERSION = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
 HOST = os.environ.get("GSA_HOST", "127.0.0.1")
@@ -356,9 +358,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.require_session()
         if path == "/api/services":
             try:
-                return self.send_json(200, json.loads(helper_call("services")))
+                services = json.loads(helper_call("services"))
             except (RuntimeError, OSError, subprocess.TimeoutExpired, json.JSONDecodeError) as exc:
                 raise ApiError(502, "helper_failed", str(exc))
+            try:
+                packages.enrich(services)
+            except Exception as exc:  # noqa: BLE001 – package facts are extra; the list must still load
+                print("Package details unavailable: {!r}".format(exc), file=sys.stderr, flush=True)
+            return self.send_json(200, services)
         if path == "/api/job":
             with JOB_LOCK:
                 return self.send_json(200, {"job": JOB})

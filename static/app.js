@@ -105,44 +105,146 @@ function renderStatus() {
   $("#system-notice").textContent = status.rebootRequired ? t("reboot_required") : t("system_ok");
 }
 
+const SERVICE_GROUPS = [
+  { id: "installed", title: "svc_installed", hint: "svc_installed_hint", open: true },
+  { id: "system", title: "svc_system", hint: "svc_system_hint", open: false },
+];
+
+function groupIsOpen(group) {
+  try {
+    const stored = localStorage.getItem(`gsa.services.${group.id}`);
+    if (stored === "open" || stored === "closed") return stored === "open";
+  } catch { /* private mode */ }
+  return group.open;
+}
+
+function rememberGroup(group, open) {
+  try { localStorage.setItem(`gsa.services.${group.id}`, open ? "open" : "closed"); } catch { /* private mode */ }
+}
+
 function renderServices() {
-  const body = $("#services");
+  const container = $("#services");
   if (state.servicesError) {
-    body.innerHTML = `<tr><td colspan="4" class="error">${escapeHtml(state.servicesError)}</td></tr>`;
+    container.innerHTML = `<p class="error">${escapeHtml(state.servicesError)}</p>`;
     return;
   }
   if (!state.services) {
-    body.innerHTML = `<tr><td colspan="4" class="muted">${escapeHtml(t("loading_services"))}</td></tr>`;
+    container.innerHTML = `<p class="muted">${escapeHtml(t("loading_services"))}</p>`;
     return;
   }
   if (!state.services.length) {
-    body.innerHTML = `<tr><td colspan="4" class="muted">${escapeHtml(t("no_services"))}</td></tr>`;
+    container.innerHTML = `<p class="muted">${escapeHtml(t("no_services"))}</p>`;
     return;
   }
-  body.replaceChildren();
-  for (const service of state.services) {
-    const row = document.createElement("tr");
-    const name = document.createElement("td");
-    name.innerHTML = `<strong>${escapeHtml(service.unit)}</strong><small>${escapeHtml(service.description)}</small>`;
-    const boot = document.createElement("td");
-    boot.innerHTML = `<span class="badge ${service.enabled ? "good" : "neutral"}">${escapeHtml(t(service.enabled ? "enabled" : "disabled"))}</span>`;
-    const active = document.createElement("td");
-    active.innerHTML = `<span class="badge ${service.active === "active" ? "good" : "neutral"}">${escapeHtml(service.active)}</span>`;
-    const actions = document.createElement("td");
-    actions.className = "service-actions";
-    const list = service.enabled ? ["start", "restart", "stop", "disable"] : ["enable", "start", "restart", "stop"];
-    for (const action of list) {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "button tiny secondary";
-      button.textContent = t(`act_${action}`);
-      button.disabled = service.protected;
-      button.addEventListener("click", () => runServiceAction(action, service.unit));
-      actions.append(button);
-    }
-    row.append(name, boot, active, actions);
-    body.append(row);
+  container.replaceChildren(...SERVICE_GROUPS.map((group) => serviceGroup(
+    group, state.services.filter((service) => (service.group || "system") === group.id),
+  )));
+}
+
+function serviceGroup(group, services) {
+  const details = document.createElement("details");
+  details.className = "svc-group";
+  details.open = groupIsOpen(group);
+  details.addEventListener("toggle", () => rememberGroup(group, details.open));
+  const updatable = services.filter((service) => service.newVersion).length;
+  const summary = document.createElement("summary");
+  summary.innerHTML = `<span class="svc-group-title">${escapeHtml(t(group.title))}</span>
+    <span class="count">${services.length}</span>
+    ${updatable ? `<span class="badge good">${escapeHtml(t("svc_updatable", updatable))}</span>` : ""}
+    <small>${escapeHtml(t(group.hint))}</small>`;
+  details.append(summary);
+  if (!services.length) {
+    const empty = document.createElement("p");
+    empty.className = "muted svc-empty";
+    empty.textContent = t("svc_empty");
+    details.append(empty);
+    return details;
   }
+  const wrap = document.createElement("div");
+  wrap.className = "table-wrap";
+  const table = document.createElement("table");
+  table.innerHTML = `<thead><tr>
+    <th>${escapeHtml(t("col_service"))}</th><th>${escapeHtml(t("col_version"))}</th><th>${escapeHtml(t("col_boot"))}</th>
+    <th>${escapeHtml(t("col_status"))}</th><th>${escapeHtml(t("col_actions"))}</th></tr></thead>`;
+  const body = document.createElement("tbody");
+  for (const service of services) body.append(...serviceRows(service));
+  table.append(body);
+  wrap.append(table);
+  details.append(wrap);
+  return details;
+}
+
+/* the tooltip has the short description too; the opened row leaves it out, it is already under the name */
+function serviceInfoText(service, withSummary = true) {
+  if (!service.summary && !service.package) return t("svc_no_info");
+  const lines = [];
+  if (service.summary && withSummary) lines.push(service.summary);
+  if (service.details) lines.push(...(lines.length ? [""] : []), service.details);
+  if (service.package) lines.push(...(lines.length ? [""] : []), `${t("svc_package")}: ${service.package}${service.version ? ` ${service.version}` : ""}`);
+  if (service.newVersion) lines.push(t("svc_update_to", service.newVersion));
+  return lines.join("\n");
+}
+
+function serviceRows(service) {
+  const row = document.createElement("tr");
+  const infoRow = document.createElement("tr");
+  infoRow.className = "info-row hidden";
+  const infoCell = document.createElement("td");
+  infoCell.colSpan = 5;
+  infoCell.textContent = serviceInfoText(service, false);
+  infoRow.append(infoCell);
+
+  const name = document.createElement("td");
+  const title = document.createElement("div");
+  title.className = "svc-name";
+  title.innerHTML = `<strong>${escapeHtml(service.unit)}</strong>`;
+  const infoButton = document.createElement("button");
+  infoButton.type = "button";
+  infoButton.className = "info-button";
+  infoButton.textContent = "ⓘ";
+  infoButton.title = serviceInfoText(service);
+  infoButton.setAttribute("aria-label", t("svc_info"));
+  infoButton.setAttribute("aria-expanded", "false");
+  infoButton.addEventListener("click", () => {
+    const open = infoRow.classList.toggle("hidden") === false;
+    infoButton.setAttribute("aria-expanded", String(open));
+    row.classList.toggle("info-open", open);
+  });
+  title.append(infoButton);
+  const description = document.createElement("small");
+  description.textContent = service.summary || service.description;
+  description.title = service.description;
+  name.append(title, description);
+
+  const version = document.createElement("td");
+  version.className = "svc-version";
+  version.innerHTML = service.version ? `<code>${escapeHtml(service.version)}</code>` : '<span class="muted">—</span>';
+  if (service.newVersion) {
+    const badge = document.createElement("span");
+    badge.className = "badge good";
+    badge.textContent = `↑ ${service.newVersion}`;
+    badge.title = `${t("svc_update_to", service.newVersion)}\n${t("svc_update_hint")}`;
+    version.append(badge);
+  }
+
+  const boot = document.createElement("td");
+  boot.innerHTML = `<span class="badge ${service.enabled ? "good" : "neutral"}">${escapeHtml(t(service.enabled ? "enabled" : "disabled"))}</span>`;
+  const active = document.createElement("td");
+  active.innerHTML = `<span class="badge ${service.active === "active" ? "good" : "neutral"}">${escapeHtml(service.active)}</span>`;
+  const actions = document.createElement("td");
+  actions.className = "service-actions";
+  const list = service.enabled ? ["start", "restart", "stop", "disable"] : ["enable", "start", "restart", "stop"];
+  for (const action of list) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "button tiny secondary";
+    button.textContent = t(`act_${action}`);
+    button.disabled = service.protected;
+    button.addEventListener("click", () => runServiceAction(action, service.unit));
+    actions.append(button);
+  }
+  row.append(name, version, boot, active, actions);
+  return [row, infoRow];
 }
 
 function renderPackages() {
@@ -255,6 +357,7 @@ async function loadJob() {
     renderPackages();
   }
   if (!wasRunning) return;   // the outcome below belongs to a task that just finished, not one found on page load
+  if (job.status === "succeeded" && job.action === "check-updates") await loadServices();   // fresh "can be updated" marks
   if (job.status === "succeeded" && job.action === "service") await loadServices();
   if (job.status === "succeeded" && job.action === "upgrade") {
     notify(t("task_done_reload"));

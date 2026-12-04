@@ -94,7 +94,9 @@ Commands that need root ask for sudo by themselves. Settings are stored in `/etc
 
 ## Features
 
-- Lists systemd services, their active state and whether they start at boot.
+- Lists systemd services in two folding groups: **installed programs** (software installed after the base system,
+  and your own services) and **system services** (part of the Ubuntu base system). Each shows its package version,
+  whether an update is available, and with ⓘ a few sentences about what the program is (from its package description).
 - Starts, stops, restarts, enables or disables a service. The app's own service is protected.
 - Checks the Ubuntu package repositories and installs the available upgrades (`apt-get upgrade`, not a distribution upgrade).
 - Shows when a restart is needed after updates, and reboots the server after a confirmation.
@@ -122,7 +124,7 @@ Python 3 and Node.js are needed only to run the local checks.
 
 ```bash
 python3 -m unittest discover -s tests -v
-python3 -m py_compile server.py admin_helper.py
+python3 -m py_compile server.py admin_helper.py packages.py
 for f in static/*.js; do node --check "$f"; done
 for f in *.sh; do bash -n "$f"; done
 ```
@@ -155,6 +157,7 @@ check sign-in, layout, translations and API error handling.
 |---|---|
 | `server.py` | HTTP server and API |
 | `admin_helper.py` | the root-owned helper with the fixed list of operations |
+| `packages.py` | package facts for the services list: version, description, available update, base system or installed |
 | `static/` | the UI (HTML, JS, CSS, icon) without frameworks; translations in `static/i18n.js` |
 | `install.sh` | setup wizard / reinstall as a systemd service |
 | `gabo-server-admin.sh` | the `gabo-server-admin` management command (update, status, config…) |
