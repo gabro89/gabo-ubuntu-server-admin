@@ -1107,6 +1107,8 @@ def install_app(app_id, options):
             samba_setup(str(options.get("password", "")), log)
         if app_id == "fail2ban":
             fail2ban_setup(log)
+        if app.get("service"):   # the package does not always start it (seen with fail2ban on Ubuntu 22.04)
+            run(["/usr/bin/systemctl", "enable", "--now", app["service"]], timeout=2 * 60)
         firewall_lan(app_id, app.get("lan_ports"), True)
         return "\n".join(log)[-12000:]
     docker = ensure_docker(log)

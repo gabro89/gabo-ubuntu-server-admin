@@ -7,7 +7,8 @@
 - **Fix for Ubuntu 22.04:** the panel could not do anything that needs root there (the lists stayed empty with an
   error), because on systemd 249 three of the service's sandbox options also block sudo. The installer now checks this
   and leaves those options out where they would. Servers that are already installed are fixed by the next update.
-- **fail2ban** now also starts on an Ubuntu 22.04 server without `/var/log/auth.log` (no rsyslog): it then reads the
+- A program from *Recommended programs* is now also started right after it is installed (on Ubuntu 22.04 fail2ban
+  could stay stopped). fail2ban also starts on a server without `/var/log/auth.log` (no rsyslog): it then reads the
   systemd journal, as it does by default on 24.04.
 - **Updates go to the newest release**, not to the newest commit: `gabo-server-admin update`, the nightly automatic
   update and **Update now** in the UI all install the latest `vX.Y.Z` tag, and never go back to an older one. Code that
