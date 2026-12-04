@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+## 0.13.0 – 2026-12-04
+
 - **Host header check** against DNS rebinding: the page opens only by an IP address, `localhost` or the server's own
   name (also `name.local`, `name.lan`…, and its Tailscale name); any other name gets *421* with what to do. More names:
   `GSA_ALLOWED_HOSTS=admin.example.com` in `/etc/gabo-server-admin.env`. An HTTPS proxy on the same server keeps
