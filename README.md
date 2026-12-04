@@ -219,7 +219,7 @@ check sign-in, layout, translations and API error handling.
 | `admin_helper.py` | the root-owned helper with the fixed list of operations |
 | `packages.py` | package facts for the services list: version, description, available update, base system or installed |
 | `sysinfo.py` | system status (CPU, memory, disks…) and which listening ports are web pages |
-| `static/` | the UI (HTML, JS, CSS, icon) without frameworks; translations in `static/i18n.js`, the recommended programs in `static/catalog.js` |
+| `static/` | the UI (HTML, JS, CSS, icon) without frameworks or a build step: `core.js` (shared), one script per view (`services.js`, `timers.js`, `overview.js`, `ports.js`, `containers.js`, `apps.js`, `logs.js`), `app.js` (starts the page, loaded last); translations in `i18n.js`, the recommended programs in `catalog.js`. A new script goes in `SCRIPTS` in `server.py` and in `index.html`, in the same order (a test checks it) |
 | `install.sh` | setup wizard / reinstall as a systemd service |
 | `gabo-server-admin.sh` | the `gabo-server-admin` management command (update, status, config…) |
 | `VERSION`, `CHANGELOG.md` | version number and change history |

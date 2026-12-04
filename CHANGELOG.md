@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- For development: the page's script (`static/app.js`, almost 1900 lines) is split into one file per view plus
+  `core.js` (shared) and `app.js` (starts the page). Nothing changes on the page. A test checks that the server serves
+  every file and that `index.html` loads the scripts in the right order.
+
 ## 0.13.0 – 2026-12-04
 
 - **Host header check** against DNS rebinding: the page opens only by an IP address, `localhost` or the server's own

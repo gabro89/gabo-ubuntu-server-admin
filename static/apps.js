@@ -1,0 +1,193 @@
+"use strict";
+/* Recommended programs view. */
+
+const appText = (app) => app[LANG] || app.en;
+const appById = (id) => APP_CATALOG.find((app) => app.id === id);
+
+/* the address of a program's web page, once it runs */
+function appUrl(app, status) {
+  if (!app.web || !status || !status.running) return "";
+  if (app.web.process && Array.isArray(state.ports)) {
+    const port = state.ports.find((entry) => entry.process === app.web.process && entry.web);
+    if (port) return portUrl(port);
+  }
+  return `http://${window.location.hostname}:${app.web.port}/`;
+}
+
+function renderApps() {
+  const target = $("#app-list");
+  if (state.appsError) {
+    target.innerHTML = `<p class="error">${escapeHtml(state.appsError)}</p>`;
+    return;
+  }
+  if (!state.apps) {
+    target.innerHTML = `<p class="muted">${escapeHtml(t("apps_loading"))}</p>`;
+    return;
+  }
+  const sections = APP_CATEGORIES.map((category) => {
+    const section = document.createElement("section");
+    section.className = "app-section";
+    const heading = document.createElement("h3");
+    heading.className = "subheading";
+    heading.textContent = t(`cat_${category}`);
+    const grid = document.createElement("div");
+    grid.className = "app-grid";
+    grid.append(...APP_CATALOG.filter((app) => app.category === category).map(appCard));
+    section.append(heading, grid);
+    return section;
+  });
+  target.replaceChildren(...sections);
+}
+
+function appFacts(app, status) {
+  const facts = [];
+  if (!status.installed) return facts;
+  if (app.id === "samba" && status.share) facts.push([t("app_share"), status.share], [t("app_user"), status.user || "—"]);
+  if (app.id === "tailscale") {
+    facts.push([t("app_ts_state"), t(`ts_${status.state}`) === `ts_${status.state}` ? status.state : t(`ts_${status.state}`)]);
+    if (status.ips && status.ips.length) facts.push([t("app_address"), status.ips[0]]);
+    if (status.dnsName) facts.push(["DNS", status.dnsName]);
+  }
+  if (app.kind === "docker" && status.folder) facts.push([t("app_folder"), status.folder]);
+  return facts;
+}
+
+function appCard(app) {
+  const text = appText(app);
+  const status = (state.apps && state.apps[app.id]) || { installed: false, running: false };
+  const card = document.createElement("article");
+  card.className = `app-card${status.installed ? " installed" : ""}`;
+  const stateBadge = status.installed
+    ? `<span class="badge ${status.running ? "good" : "warn"}">${escapeHtml(t(status.running ? "app_running" : "app_stopped"))}</span>`
+    : `<span class="badge neutral">${escapeHtml(t("app_not_installed"))}</span>`;
+  const facts = appFacts(app, status);
+  card.innerHTML = `<div class="app-head"><span class="app-icon" aria-hidden="true">${app.icon}</span>
+      <div><h4>${escapeHtml(text.name)}</h4><div class="app-badges">${stateBadge}
+        <span class="badge">${escapeHtml(t(app.kind === "docker" ? "app_kind_docker" : "app_kind_apt"))}</span></div></div></div>
+    <p class="app-summary">${escapeHtml(text.summary)}</p>
+    <p class="app-details">${escapeHtml(text.details)}</p>
+    ${text.note ? `<p class="app-note">ℹ ${escapeHtml(text.note)}</p>` : ""}
+    ${facts.length ? `<dl class="facts">${facts.map(([label, value]) => `<dt>${escapeHtml(label)}</dt><dd><code>${escapeHtml(value)}</code></dd>`).join("")}</dl>` : ""}`;
+  const actions = document.createElement("div");
+  actions.className = "app-actions";
+  if (!status.installed) {
+    actions.append(actionButton(t("app_install"), "primary", () => installApp(app)));
+  } else {
+    const url = appUrl(app, status);
+    if (url) {
+      const open = openLink(url, `↗ ${t("app_open")}`);
+      open.className = "button tiny primary";
+      actions.append(open);
+    }
+    if (app.id === "tailscale" && status.state !== "Running") actions.append(actionButton(t("app_login"), "primary", tailscaleLogin));
+    actions.append(actionButton(t("app_remove"), "danger-outline", () => removeApp(app)));
+  }
+  const site = document.createElement("a");
+  site.href = app.homepage;
+  site.target = "_blank";
+  site.rel = "noopener noreferrer";
+  site.className = "app-site";
+  site.textContent = t("app_website");
+  actions.append(site);
+  card.append(actions);
+  return card;
+}
+
+function passwordFields() {
+  const wrap = document.createElement("div");
+  wrap.innerHTML = `<label for="share-pw">${escapeHtml(t("share_password"))}</label>
+    <input id="share-pw" type="password" autocomplete="new-password" minlength="8">
+    <label for="share-pw2">${escapeHtml(t("share_password_again"))}</label>
+    <input id="share-pw2" type="password" autocomplete="new-password" minlength="8">
+    <p class="muted small-note" id="share-pw-note">${escapeHtml(t("share_password_hint"))}</p>`;
+  const check = () => {
+    const first = wrap.querySelector("#share-pw").value;
+    const second = wrap.querySelector("#share-pw2").value;
+    const note = wrap.querySelector("#share-pw-note");
+    const mismatch = second && first !== second;
+    note.textContent = mismatch ? t("share_mismatch") : t("share_password_hint");
+    note.classList.toggle("error", mismatch);
+    setConfirmEnabled(first.length >= 8 && first === second);
+  };
+  wrap.addEventListener("input", check);
+  return wrap;
+}
+
+async function installApp(app) {
+  const text = appText(app);
+  const body = document.createElement("div");
+  const lines = [];
+  if (app.kind === "docker") {
+    if (!state.apps.docker || !state.apps.docker.installed) lines.push(t("app_install_docker_first"));
+    lines.push(t("app_install_docker", `/srv/gabo-apps/${app.id}`));
+  } else {
+    lines.push(t(app.id === "tailscale" ? "app_install_tailscale" : "app_install_apt"));
+  }
+  lines.push(t("app_install_time"));
+  body.innerHTML = lines.map((line) => `<p>${escapeHtml(line)}</p>`).join("");
+  let fields = null;
+  if (app.password) {
+    fields = passwordFields();
+    body.append(fields);
+  }
+  const answer = askConfirm(t("app_install_title", text.name), body, t("app_install"));
+  if (fields) {
+    setConfirmEnabled(false);
+    fields.querySelector("#share-pw").focus();
+  }
+  if (!(await answer)) return;
+  const payload = { action: "install", id: app.id };
+  if (fields) payload.password = fields.querySelector("#share-pw").value;
+  await startJob("/api/app", payload);
+  $("#job-card").scrollIntoView({ behavior: "smooth", block: "center" });
+}
+
+async function removeApp(app) {
+  const text = appText(app);
+  const body = document.createElement("div");
+  const lines = [t(app.kind === "docker" ? "app_remove_docker" : "app_remove_apt", `/srv/gabo-apps/${app.id}`)];
+  if (app.id === "adguardhome") lines.push(t("app_remove_dns"));
+  body.innerHTML = lines.map((line) => `<p>${escapeHtml(line)}</p>`).join("");
+  if (!(await askConfirm(t("app_remove_title", text.name), body, t("app_remove"), true))) return;
+  await startJob("/api/app", { action: "remove", id: app.id });
+  $("#job-card").scrollIntoView({ behavior: "smooth", block: "center" });
+}
+
+async function tailscaleLogin() {
+  let answer;
+  try {
+    answer = await post("/api/tailscale-login");
+  } catch (error) {
+    notify(error.message, true);
+    return;
+  }
+  if (answer.state === "Running") {
+    notify(t("ts_connected"));
+    await loadApps();
+    return;
+  }
+  const body = document.createElement("div");
+  if (answer.authUrl) {
+    body.innerHTML = `<p>${escapeHtml(t("ts_login_body"))}</p>`;
+    const link = openLink(answer.authUrl, `↗ ${t("ts_login_open")}`);
+    link.className = "button primary";
+    body.append(link);
+  } else {
+    body.innerHTML = `<p class="error">${escapeHtml(t("ts_no_link"))}</p>`;
+  }
+  await askConfirm(t("ts_login_title"), body, t("close"));
+  await loadApps();
+}
+
+async function loadApps() {
+  state.appsLoading = true;
+  state.appsError = "";
+  renderApps();
+  try {
+    state.apps = await request("/api/apps");
+  } catch (error) {
+    if (error.status !== 401) state.appsError = error.message;
+  }
+  state.appsLoading = false;
+  renderApps();
+}

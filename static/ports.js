@@ -1,0 +1,94 @@
+"use strict";
+/* Ports view: listening ports and the program behind each. */
+
+/* the address a browser on the home network uses for a port */
+function portUrl(port) {
+  if (!port.web || port.scope === "local") return "";
+  let host = window.location.hostname;
+  if (port.scope === "specific") {
+    const reachable = port.addresses.find((address) => !address.startsWith("127.") && address !== "::1");
+    if (!reachable) return "";
+    host = reachable;
+  }
+  if (host.includes(":") && !host.startsWith("[")) host = `[${host}]`;
+  return `${port.web}://${host}:${port.port}/`;
+}
+
+/* ↗ :port chips for the web pages a service serves */
+function webLinks(unit) {
+  if (!Array.isArray(state.ports)) return [];
+  return state.ports
+    .filter((port) => port.unit === unit && port.process !== "docker-proxy")   // those belong to the containers
+    .map((port) => [port, portUrl(port)])
+    .filter(([, url]) => url)
+    .map(([port, url]) => openLink(url, `↗ :${port.port}`));
+}
+
+/* the service behind a port; for Docker's port forwarder, the container that published it */
+function programDetail(port) {
+  const container = port.process === "docker-proxy" ? containerOfPort(port.port) : null;
+  if (container) return `<small>🐳 ${escapeHtml(container.name)}</small>`;
+  return port.unit ? `<small>${escapeHtml(port.unit)}</small>` : "";
+}
+
+function containerOfPort(number) {
+  const list = state.containers && state.containers.containers;
+  return (list || []).find((container) => container.ports.some((port) => port.port === number && port.proto === "tcp")) || null;
+}
+
+function reachText(port) {
+  if (port.scope === "all") return t("ports_all");
+  if (port.scope === "local") return t("ports_local");
+  return port.addresses.join(", ");
+}
+
+function renderPorts() {
+  const container = $("#port-list");
+  if (state.portsError) {
+    container.innerHTML = `<p class="error">${escapeHtml(state.portsError)}</p>`;
+    return;
+  }
+  if (!state.ports) {
+    container.innerHTML = `<p class="muted">${escapeHtml(t("loading_ports"))}</p>`;
+    return;
+  }
+  if (!state.ports.length) {
+    container.innerHTML = `<p class="muted">${escapeHtml(t("ports_empty"))}</p>`;
+    return;
+  }
+  const wrap = document.createElement("div");
+  wrap.className = "table-wrap";
+  const table = document.createElement("table");
+  table.className = "ports-table";
+  table.innerHTML = `<thead><tr><th>${escapeHtml(t("col_port"))}</th><th>${escapeHtml(t("col_reach"))}</th>
+    <th>${escapeHtml(t("col_program"))}</th><th></th></tr></thead>`;
+  const body = document.createElement("tbody");
+  for (const port of state.ports) {
+    const row = document.createElement("tr");
+    const scopeClass = port.scope === "all" ? "good" : port.scope === "local" ? "neutral" : "";
+    row.innerHTML = `<td><code>${port.port}</code></td>
+      <td><span class="badge ${scopeClass}" title="${escapeHtml(port.addresses.join(", "))}">${escapeHtml(reachText(port))}</span></td>
+      <td><strong>${escapeHtml(port.process || "—")}</strong>${programDetail(port)}</td>`;
+    const action = document.createElement("td");
+    const url = portUrl(port);
+    if (url) action.append(openLink(url, `↗ ${t("ports_open")}`));
+    row.append(action);
+    body.append(row);
+  }
+  table.append(body);
+  wrap.append(table);
+  container.replaceChildren(wrap);
+}
+
+async function loadPorts() {
+  state.ports = null;
+  state.portsError = "";
+  renderPorts();
+  try {
+    state.ports = await request("/api/ports");
+  } catch (error) {
+    state.portsError = error.message;
+  }
+  renderPorts();
+  renderServices();   // the ↗ links in the service rows
+}

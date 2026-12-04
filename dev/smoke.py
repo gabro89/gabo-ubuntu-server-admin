@@ -2,7 +2,7 @@
 """Opens every view of the preview in headless Chrome (or Edge) and fails on a script error or an empty view.
 
     python3 dev/smoke.py [--browser /path/to/chrome]
-It starts dev/preview.py itself. Used by CI; catches what the unit tests cannot, e.g. app.js looking for an element
+It starts dev/preview.py itself. Used by CI; catches what the unit tests cannot, e.g. a script looking for an element
 that index.html no longer has.
 """
 

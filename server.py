@@ -53,13 +53,13 @@ UPD_PATH_UNIT = Path("/etc/systemd/system/gabo-server-admin-update.path")
 SESSION_SECONDS = 8 * 60 * 60
 MAX_BODY = 16 * 1024
 UPDATE_EVERY = 24 * 60 * 60
+# the page's scripts, in the order index.html loads them (app.js last: it starts the page)
+SCRIPTS = ("i18n", "catalog", "core", "services", "timers", "overview", "ports", "containers", "apps", "logs", "app")
 STATIC_FILES = {
     "/": ("index.html", "text/html; charset=utf-8"),
-    "/app.js": ("app.js", "text/javascript; charset=utf-8"),
-    "/i18n.js": ("i18n.js", "text/javascript; charset=utf-8"),
-    "/catalog.js": ("catalog.js", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
     "/favicon.svg": ("favicon.svg", "image/svg+xml"),
+    **{"/{}.js".format(name): ("{}.js".format(name), "text/javascript; charset=utf-8") for name in SCRIPTS},
 }
 
 SESSIONS = {}

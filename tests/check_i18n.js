@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /* Checks the translations: both languages have the same keys (and a function where the other has one), and every
-   key the page (data-i18n…) or app.js (t("…")) uses exists. Run: node tests/check_i18n.js */
+   key the page (data-i18n…) or its scripts (t("…")) use exists. Run: node tests/check_i18n.js */
 "use strict";
 
 const fs = require("fs");
@@ -33,8 +33,11 @@ for (const [name, table] of Object.entries(langs)) {
 for (const match of read("static/index.html").matchAll(/data-i18n(?:-[a-z]+)?="([a-z0-9_]+)"/g)) {
   if (!(match[1] in en)) problems.push(`index.html uses "${match[1]}", which has no translation`);
 }
-for (const match of read("static/app.js").matchAll(/\bt\("([a-z0-9_]+)"/g)) {
-  if (!(match[1] in en)) problems.push(`app.js uses "${match[1]}", which has no translation`);
+const scripts = [...read("static/index.html").matchAll(/<script src="\/([a-z0-9_-]+\.js)"/g)].map((match) => match[1]);
+for (const name of scripts.filter((script) => script !== "i18n.js")) {
+  for (const match of read(`static/${name}`).matchAll(/\bt\("([a-z0-9_]+)"/g)) {
+    if (!(match[1] in en)) problems.push(`${name} uses "${match[1]}", which has no translation`);
+  }
 }
 
 if (problems.length) {
