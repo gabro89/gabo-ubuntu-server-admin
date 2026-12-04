@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+## 0.15.0 – 2026-12-04
+
 - **HTTPS through Tailscale:** on the Tailscale card, *HTTPS for this panel* makes the panel reachable at
   `https://<server>.<tailnet>.ts.net` with a real certificate (`tailscale serve`; Tailscale renews it). If HTTPS
   certificates are not allowed in the tailnet yet, it links to the admin console page where they are switched on; a
