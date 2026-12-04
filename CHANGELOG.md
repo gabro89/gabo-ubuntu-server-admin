@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+## 0.11.0 – 2026-12-04
+
 - **Switching on remotely** card on the overview. **Wake-on-LAN**: lists the network cards with their MAC and IP
   address, whether each supports it and whether it is on; **Switch on** sets it with `ethtool` and keeps it on after
   restarts with `gabo-server-admin-wol.service` (and tells NetworkManager, where it runs). Wi-Fi cards are marked, since
