@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+## 0.8.0 – 2026-12-04
+
 - **Timers** card: the scheduled tasks of systemd (backups, cleanups, certificate renewals…) with their schedule,
   next run, last run and whether it succeeded; failed ones are red and listed first. **Run now**, enable or
   disable, and the log of the task. The base system's timers are hidden like its services, behind the same switch.
