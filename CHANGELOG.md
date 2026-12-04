@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+## 0.10.0 – 2026-12-04
+
 - **Automatic security updates** in the System updates card: whether Ubuntu installs security fixes by itself
   (`unattended-upgrades`), when it last ran, what it installed last, the next run, whether it restarts by itself, and
   its log. The overview warns when they are off, when the last run failed, or when they have not run for a week.
