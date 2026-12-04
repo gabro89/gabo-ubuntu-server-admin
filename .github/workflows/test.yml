@@ -305,4 +305,7 @@ jobs:
           curl -sS -o /dev/null -w '%{http_code}' "${H[@]}" -d '{"action":"x"}' "$BASE/api/auto-updates" | grep -q 400
       - name: Log on failure
         if: failure()
-        run: sudo journalctl -u gabo-server-admin -n 50 --no-pager || true
+        run: |
+          sudo journalctl -u gabo-server-admin -n 50 --no-pager || true
+          # the programs the tests install, in case one of them did not start
+          sudo journalctl -u fail2ban -u smbd -u tailscaled -n 40 --no-pager || true
