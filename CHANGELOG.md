@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+## 0.6.0 – 2026-12-04
+
 - **Docker containers** card, shown when Docker is installed: each container with its image, state (failed and
   unhealthy ones in red), CPU and memory use, published ports (web pages as links) and restart policy, grouped by
   Compose project. Start, stop and restart buttons, and a **Log** button with the last 200 lines of its output.
