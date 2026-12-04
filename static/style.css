@@ -138,3 +138,38 @@ tr.failed td:first-child { box-shadow: inset 3px 0 0 var(--red); }
 .log-dialog .section-heading { align-items: flex-start; }
 .log-dialog .actions { margin-top: 0; }
 .log-output { max-height: calc(100vh - 230px); min-height: 160px; margin-top: 8px; }
+
+/* system status */
+:root { --yellow: #f2c66d; }
+.warn { background: #45391d; color: var(--yellow); }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; margin-top: 8px; }
+.tile { display: flex; flex-direction: column; gap: 4px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-soft); }
+.tile-label { color: var(--muted); font-size: .75rem; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+.tile-value { font-size: 1.45rem; font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
+.tile small { font-variant-numeric: tabular-nums; }
+.tiles-error { grid-column: 1 / -1; margin: 0; font-size: .85rem; }
+.meter { height: 6px; overflow: hidden; border-radius: 99px; background: #0d1420; }
+.meter span { display: block; height: 100%; border-radius: inherit; background: var(--green); transition: width .4s ease; }
+.meter.warn span { background: var(--yellow); }
+.meter.bad span { background: var(--red); }
+.meter.good, .meter.warn, .meter.bad { background: #0d1420; }
+.subheading { margin: 20px 0 10px; color: var(--muted); font-size: .75rem; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+.disks { display: grid; gap: 12px; }
+.disk-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin-bottom: 6px; }
+.disk-head small { font-size: .78rem; }
+.disk-numbers { margin-left: auto; color: var(--muted); font-size: .85rem; font-variant-numeric: tabular-nums; }
+.disk-numbers b { padding: 0 6px; border-radius: 99px; background: none; font-weight: 700; }
+.disk-numbers b.good { color: var(--green); }
+
+/* ports */
+.ports-table td:first-child { min-width: 0; width: 90px; }
+.ports-table td:nth-child(2) { width: 190px; }
+.ports-table td small { max-width: 100%; }
+.ports-table td:last-child { text-align: right; }
+.link-chip { display: inline-flex; align-items: center; border: 1px solid #2d4c7c; border-radius: 99px; padding: 2px 10px; color: var(--blue); font-size: .78rem; font-weight: 650; text-decoration: none; white-space: nowrap; }
+.link-chip:hover { border-color: var(--blue); background: rgba(112, 167, 255, .12); }
+.svc-links { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 5px; }
+.svc-links .link-chip { padding: 0 8px; font-size: .72rem; }
+@media (max-width: 760px) {
+  .disk-numbers { margin-left: 0; width: 100%; }
+}

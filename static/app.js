@@ -16,7 +16,13 @@ const state = {
   selfUpdating: false,
   filterText: "",
   filterKind: "all",
+  system: null,          // /api/system answer
+  systemError: "",
+  systemPoll: null,
+  ports: null,           // /api/ports answer
+  portsError: "",
 };
+const SYSTEM_REFRESH_MS = 10000;
 
 class ApiError extends Error {
   constructor(message, status, code) {
@@ -66,6 +72,8 @@ function setLang(lang, persist) {
 /* ------------------------------------------------------------------ views */
 function showLogin() {
   clearInterval(state.jobPoll);
+  clearInterval(state.systemPoll);
+  state.systemPoll = null;
   $("#dashboard").classList.add("hidden");
   $("#logout").classList.add("hidden");
   $("#update-badge").classList.add("hidden");
@@ -93,7 +101,9 @@ function escapeHtml(text) {
 
 function renderAll() {
   renderStatus();
+  renderSystem();
   renderServices();
+  renderPorts();
   renderPackages();
   renderApp();
   renderJob();
@@ -289,6 +299,13 @@ function serviceRows(service) {
   description.textContent = service.summary || service.description;
   description.title = service.description;
   name.append(title, description);
+  const links = webLinks(service.unit);
+  if (links.length) {
+    const chips = document.createElement("div");
+    chips.className = "svc-links";
+    chips.append(...links);
+    name.append(chips);
+  }
 
   const version = document.createElement("td");
   version.className = "svc-version";
@@ -330,6 +347,194 @@ function serviceRows(service) {
   actions.append(logs);
   row.append(name, version, boot, active, actionsCell);
   return [row, infoRow];
+}
+
+/* ------------------------------------------------------------------ system status */
+const locale = () => (LANG === "hu" ? "hu-HU" : "en-US");
+const number = (value, digits = 1) => new Intl.NumberFormat(locale(), { maximumFractionDigits: digits }).format(value);
+
+function bytes(value) {
+  const units = ["B", "KB", "MB", "GB", "TB", "PB"];
+  let index = 0;
+  while (value >= 1024 && index < units.length - 1) {
+    value /= 1024;
+    index += 1;
+  }
+  return `${number(value, value >= 100 || index === 0 ? 0 : 1)} ${units[index]}`;
+}
+
+function duration(seconds) {
+  const days = Math.floor(seconds / 86400);
+  const hours = Math.floor((seconds % 86400) / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  if (days) return `${t("days", days)} ${t("hours", hours)}`;
+  if (hours) return `${t("hours", hours)} ${t("minutes", minutes)}`;
+  return t("minutes", minutes);
+}
+
+/* green, then yellow above 80 %, red above 90 % */
+const level = (percent) => (percent >= 90 ? "bad" : percent >= 80 ? "warn" : "good");
+
+function meter(percent) {
+  const clamped = Math.max(0, Math.min(100, percent));
+  return `<div class="meter ${level(percent)}" role="progressbar" aria-valuemin="0" aria-valuemax="100"
+    aria-valuenow="${Math.round(clamped)}"><span style="width:${clamped}%"></span></div>`;
+}
+
+function tile(label, value, hint, percent) {
+  return `<div class="tile"><span class="tile-label">${escapeHtml(label)}</span>
+    <strong class="tile-value">${escapeHtml(value)}</strong>
+    ${percent == null ? "" : meter(percent)}
+    <small>${escapeHtml(hint)}</small></div>`;
+}
+
+function renderSystem() {
+  const tiles = $("#sys-tiles");
+  const disks = $("#sys-disks");
+  const system = state.system;
+  if (!system) {
+    tiles.innerHTML = `<p class="${state.systemError ? "error" : "muted"}">${escapeHtml(state.systemError || t("loading_status"))}</p>`;
+    disks.replaceChildren();
+    return;
+  }
+  const { cpu, memory, swap } = system;
+  const memoryPercent = memory.total ? (100 * memory.used) / memory.total : 0;
+  const parts = [
+    tile(t("sys_cpu"), `${number(cpu.percent)} %`, t("sys_load", ...cpu.load.map((value) => number(value, 2)), cpu.cores), cpu.percent),
+    tile(t("sys_memory"), `${number(memoryPercent, 0)} %`, t("sys_used_of", bytes(memory.used), bytes(memory.total)), memoryPercent),
+  ];
+  if (swap.total > 0) {
+    const swapPercent = (100 * swap.used) / swap.total;
+    parts.push(tile(t("sys_swap"), `${number(swapPercent, 0)} %`, t("sys_used_of", bytes(swap.used), bytes(swap.total)), swapPercent));
+  }
+  const started = new Date(Date.now() - system.uptime * 1000);
+  const startedText = started.toLocaleString(locale(), { dateStyle: "medium", timeStyle: "short" });
+  parts.push(tile(t("sys_uptime"), duration(system.uptime), t("sys_since", startedText)));
+  if (system.temperature != null) parts.push(tile(t("sys_temp"), `${number(system.temperature)} °C`, t("sys_temp_hint")));
+  tiles.innerHTML = parts.join("");
+  if (state.systemError) tiles.insertAdjacentHTML("beforeend", `<p class="error tiles-error">${escapeHtml(state.systemError)}</p>`);
+
+  if (!system.disks.length) {
+    disks.innerHTML = `<p class="muted">${escapeHtml(t("sys_no_disks"))}</p>`;
+    return;
+  }
+  disks.innerHTML = system.disks.map((disk) => `<div class="disk">
+      <div class="disk-head"><strong title="${escapeHtml(disk.device)}">${escapeHtml(disk.mount)}</strong>
+        <small>${escapeHtml(disk.device)} · ${escapeHtml(disk.type)}</small>
+        <span class="disk-numbers">${escapeHtml(t("sys_used_of", bytes(disk.used), bytes(disk.total)))}
+          · ${escapeHtml(t("sys_free", bytes(disk.free)))} · <b class="${level(disk.percent)}">${number(disk.percent, 0)} %</b></span></div>
+      ${meter(disk.percent)}</div>`).join("");
+}
+
+async function loadSystem() {
+  try {
+    state.system = await request("/api/system");
+    state.systemError = "";
+  } catch (error) {
+    if (error.status === 401) return;
+    state.systemError = error.message;   // the last good numbers stay on screen
+  }
+  renderSystem();
+}
+
+/* the numbers refresh while the page is visible; a hidden tab does not ask the server */
+function startSystemPoll() {
+  clearInterval(state.systemPoll);
+  state.systemPoll = window.setInterval(() => {
+    if (!document.hidden && !$("#dashboard").classList.contains("hidden")) loadSystem();
+  }, SYSTEM_REFRESH_MS);
+}
+
+/* ------------------------------------------------------------------ ports */
+/* the address a browser on the home network uses for a port */
+function portUrl(port) {
+  if (!port.web || port.scope === "local") return "";
+  let host = window.location.hostname;
+  if (port.scope === "specific") {
+    const reachable = port.addresses.find((address) => !address.startsWith("127.") && address !== "::1");
+    if (!reachable) return "";
+    host = reachable;
+  }
+  if (host.includes(":") && !host.startsWith("[")) host = `[${host}]`;
+  return `${port.web}://${host}:${port.port}/`;
+}
+
+function openLink(url, label) {
+  const link = document.createElement("a");
+  link.href = url;
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  link.className = "link-chip";
+  link.textContent = label;
+  link.title = t("ports_open_title", url);
+  return link;
+}
+
+/* ↗ :port chips for the web pages a service serves */
+function webLinks(unit) {
+  if (!Array.isArray(state.ports)) return [];
+  return state.ports
+    .filter((port) => port.unit === unit)
+    .map((port) => [port, portUrl(port)])
+    .filter(([, url]) => url)
+    .map(([port, url]) => openLink(url, `↗ :${port.port}`));
+}
+
+function reachText(port) {
+  if (port.scope === "all") return t("ports_all");
+  if (port.scope === "local") return t("ports_local");
+  return port.addresses.join(", ");
+}
+
+function renderPorts() {
+  const container = $("#ports");
+  if (state.portsError) {
+    container.innerHTML = `<p class="error">${escapeHtml(state.portsError)}</p>`;
+    return;
+  }
+  if (!state.ports) {
+    container.innerHTML = `<p class="muted">${escapeHtml(t("loading_ports"))}</p>`;
+    return;
+  }
+  if (!state.ports.length) {
+    container.innerHTML = `<p class="muted">${escapeHtml(t("ports_empty"))}</p>`;
+    return;
+  }
+  const wrap = document.createElement("div");
+  wrap.className = "table-wrap";
+  const table = document.createElement("table");
+  table.className = "ports-table";
+  table.innerHTML = `<thead><tr><th>${escapeHtml(t("col_port"))}</th><th>${escapeHtml(t("col_reach"))}</th>
+    <th>${escapeHtml(t("col_program"))}</th><th></th></tr></thead>`;
+  const body = document.createElement("tbody");
+  for (const port of state.ports) {
+    const row = document.createElement("tr");
+    const scopeClass = port.scope === "all" ? "good" : port.scope === "local" ? "neutral" : "";
+    row.innerHTML = `<td><code>${port.port}</code></td>
+      <td><span class="badge ${scopeClass}" title="${escapeHtml(port.addresses.join(", "))}">${escapeHtml(reachText(port))}</span></td>
+      <td><strong>${escapeHtml(port.process || "—")}</strong>${port.unit ? `<small>${escapeHtml(port.unit)}</small>` : ""}</td>`;
+    const action = document.createElement("td");
+    const url = portUrl(port);
+    if (url) action.append(openLink(url, `↗ ${t("ports_open")}`));
+    row.append(action);
+    body.append(row);
+  }
+  table.append(body);
+  wrap.append(table);
+  container.replaceChildren(wrap);
+}
+
+async function loadPorts() {
+  state.ports = null;
+  state.portsError = "";
+  renderPorts();
+  try {
+    state.ports = await request("/api/ports");
+  } catch (error) {
+    state.portsError = error.message;
+  }
+  renderPorts();
+  renderServices();   // the ↗ links in the service rows
 }
 
 /* ------------------------------------------------------------------ service log */
@@ -415,7 +620,8 @@ async function loadStatus() {
   showDashboard();
   renderStatus();
   renderApp();
-  await Promise.all([loadServices(), loadJob(), checkAppUpdate(false)]);
+  startSystemPoll();
+  await Promise.all([loadSystem(), loadServices(), loadPorts(), loadJob(), checkAppUpdate(false)]);
 }
 
 async function loadServices() {
@@ -468,7 +674,7 @@ async function loadJob() {
   }
   if (!wasRunning) return;   // the outcome below belongs to a task that just finished, not one found on page load
   if (job.status === "succeeded" && job.action === "check-updates") await loadServices();   // fresh "can be updated" marks
-  if (job.status === "succeeded" && job.action === "service") await loadServices();
+  if (job.status === "succeeded" && job.action === "service") await Promise.all([loadServices(), loadPorts()]);
   if (job.status === "succeeded" && job.action === "upgrade") {
     notify(t("task_done_reload"));
     window.setTimeout(() => window.location.reload(), 2500);
@@ -573,6 +779,10 @@ for (const button of document.querySelectorAll("[data-lang]")) {
   button.addEventListener("click", () => setLang(button.dataset.lang, true));
 }
 $("#refresh-services").addEventListener("click", loadServices);
+$("#refresh-ports").addEventListener("click", loadPorts);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && state.systemPoll) loadSystem();   // fresh numbers when the tab comes back
+});
 $("#svc-search").addEventListener("input", (event) => {
   state.filterText = event.target.value;
   renderServices();

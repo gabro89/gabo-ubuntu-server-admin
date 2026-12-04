@@ -46,6 +46,18 @@
         <button id="reboot" class="button danger" type="button" data-i18n="reboot_btn">Restart server</button>
       </section>
 
+      <section class="card" id="system-card">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow" data-i18n="sys_eyebrow">SYSTEM STATUS</p>
+            <h2 data-i18n="sys_title">System status</h2>
+          </div>
+        </div>
+        <div id="sys-tiles" class="tiles"><p class="muted" data-i18n="loading_status">Loading system status…</p></div>
+        <h3 class="subheading" data-i18n="sys_disks">Disks</h3>
+        <div id="sys-disks" class="disks"></div>
+      </section>
+
       <section class="card">
         <div class="section-heading">
           <div>
@@ -76,6 +88,18 @@
         <pre id="log-output" class="output log-output"></pre>
         </div>
       </dialog>
+
+      <section class="card">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow" data-i18n="ports_eyebrow">NETWORK</p>
+            <h2 data-i18n="ports_title">Ports</h2>
+            <p class="muted" data-i18n="ports_hint">Which program accepts connections on which TCP port. Web pages can be opened from here.</p>
+          </div>
+          <button id="refresh-ports" class="button secondary" type="button" data-i18n="refresh">Refresh</button>
+        </div>
+        <div id="ports"><p class="muted" data-i18n="loading_ports">Loading ports…</p></div>
+      </section>
 
       <section class="grid">
         <article class="card">

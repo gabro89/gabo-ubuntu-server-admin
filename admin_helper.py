@@ -86,9 +86,58 @@ def check_package_updates():
     return {"updates": updates, "count": len(updates)}
 
 
+def split_address(local):
+    """("0.0.0.0", 22) from "0.0.0.0:22", "[::]:22", "127.0.0.53%lo:53" or "*:80"."""
+    host, _, port = local.rpartition(":")
+    host = host.strip("[]").split("%")[0]
+    return ("*" if host in ("", "*") else host), int(port)
+
+
+def unit_of_pid(pid, proc="/proc"):
+    """The systemd unit a process runs in, from its cgroup path ("" when not in a service)."""
+    try:
+        with open("{}/{}/cgroup".format(proc, pid), encoding="utf-8") as handle:
+            text = handle.read()
+    except OSError:
+        return ""
+    for line in text.splitlines():
+        for part in reversed(line.rsplit(":", 1)[-1].split("/")):
+            if part.endswith(".service"):
+                return part
+    return ""
+
+
+def parse_listening(text, unit_lookup=unit_of_pid):
+    """Listening TCP sockets from `ss -H -ltnp`, one entry per port and program, addresses merged."""
+    entries = {}
+    for line in text.splitlines():
+        fields = line.split(None, 5)
+        if len(fields) < 4 or not fields[3][-1:].isdigit():
+            continue
+        try:
+            host, port = split_address(fields[3])
+        except ValueError:
+            continue
+        users = re.findall(r'\("([^"]+)",pid=(\d+)', fields[5] if len(fields) > 5 else "")
+        process, pid = users[0] if users else ("", "")
+        unit = unit_lookup(pid) if pid else ""
+        entry = entries.setdefault((port, unit or process), {
+            "port": port, "process": process, "pid": int(pid) if pid else None, "unit": unit, "addresses": [],
+        })
+        if host not in entry["addresses"]:
+            entry["addresses"].append(host)
+    return sorted(entries.values(), key=lambda item: (item["port"], item["unit"], item["process"]))
+
+
+def listening_ports():
+    return parse_listening(run(["/usr/bin/ss", "-H", "-ltnp"], timeout=30).stdout)
+
+
 def dispatch(args):
     if args == ["services"]:
         return service_inventory()
+    if args == ["ports"]:
+        return listening_ports()
     if args == ["check-updates"]:
         return check_package_updates()
     if args == ["upgrade"]:

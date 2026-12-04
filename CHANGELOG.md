@@ -4,6 +4,15 @@
 
 ## Unreleased
 
+- **System status** card under the server name: CPU use with the load average, memory, swap, uptime and temperature,
+  plus a bar for each disk (yellow above 80 %, red above 90 %). It refreshes every 10 seconds while the tab is visible.
+- **Ports** card: the listening TCP ports with the program and service behind them, and whether they are reachable
+  from the network or only on the server. Web pages get an **Open** link, and their service row a `↗ :port` link.
+  To tell web pages apart, the app sends one `HEAD /` request to each port (not to SSH, mail, database and similar
+  ports) and remembers the answer for 30 minutes.
+- The app's service now sees `/home` read-only (`ProtectHome=read-only` instead of hiding it), so disks mounted
+  there show up in the disk list.
+
 ## 0.4.0 – 2026-12-04
 
 - Search the services by name or description, and filter them: running, stopped, failed, can be updated, starts at boot.

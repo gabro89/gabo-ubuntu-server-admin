@@ -19,6 +19,7 @@ import urllib.request
 from pathlib import Path
 
 import packages
+import sysinfo
 
 ROOT =Path(__file__).resolve().parent
 STATIC = ROOT / "static"
@@ -366,6 +367,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
             except Exception as exc:  # noqa: BLE001 – package facts are extra; the list must still load
                 print("Package details unavailable: {!r}".format(exc), file=sys.stderr, flush=True)
             return self.send_json(200, services)
+        if path == "/api/system":
+            try:
+                return self.send_json(200, sysinfo.status())
+            except (OSError, ValueError, IndexError) as exc:
+                raise ApiError(500, "system_failed", str(exc))
+        if path == "/api/ports":
+            try:
+                ports = json.loads(helper_call("ports", timeout=60))
+            except (RuntimeError, OSError, subprocess.TimeoutExpired, json.JSONDecodeError) as exc:
+                raise ApiError(502, "helper_failed", str(exc))
+            return self.send_json(200, sysinfo.web_schemes(ports))
         if path == "/api/logs":
             unit = (query.get("unit") or [""])[0]
             if len(unit) > 256 or not unit.endswith(".service"):
