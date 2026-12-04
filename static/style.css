@@ -252,6 +252,27 @@ tr.failed td:first-child { box-shadow: inset 3px 0 0 var(--red); }
 .au-fact { margin: 2px 0; font-size: 0.9rem; overflow-wrap: anywhere; }
 .auto-updates .actions { margin-top: 10px; }
 
+/* power on */
+.nic { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 14px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.nic-main { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.nic-main code { font-size: .85rem; color: var(--text); }
+.nic .actions { grid-column: 1 / -1; margin: 0; }
+.nic .actions:empty { display: none; }
+.pw-how { margin-top: 12px; padding: 10px 14px; border: 1px solid #2c5a47; border-radius: 10px; background: var(--panel-soft); font-size: .9rem; }
+.pw-how p { margin: 0 0 4px; }
+.pw-how ul { margin: 0; padding-left: 20px; }
+.pw-how li { margin: 3px 0; }
+#power-info > p { font-size: .9rem; }
+.badge.warn { background: #4a3b16; color: #ffd27a; }
+.wake-option { margin-top: 14px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; }
+.wake-option label { display: flex; align-items: center; gap: 8px; font-weight: 650; }
+.wake-option input[type="datetime-local"] { margin-top: 8px; width: 100%; max-width: 260px; }
+.wake-option input[type="checkbox"] { flex: none; width: 18px; height: 18px; margin: 0; padding: 0; accent-color: var(--blue); }
+.shutdown-body { margin-bottom: 16px; }
+.shutdown-body > p { margin: 0 0 10px; }
+.wake-option input:disabled { opacity: .5; }
+.wake-option .muted { margin: 8px 0 0; font-size: .85rem; }
+
 /* recommended programs */
 .app-section .subheading { margin-top: 22px; }
 .app-section:first-child .subheading { margin-top: 6px; }

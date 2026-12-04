@@ -31,6 +31,9 @@ HELPER = os.environ.get("GSA_HELPER_PATH", "/usr/local/libexec/gabo-server-admin
 CONTAINER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,254}$")
 PACKAGE_RE = re.compile(r"^[a-z0-9][a-z0-9+.-]{0,127}$")
 APP_ID_RE = re.compile(r"^[a-z0-9-]{1,40}$")
+IFACE_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,15}$")
+WAKE_MIN_SECONDS = 2 * 60
+WAKE_MAX_SECONDS = 366 * 86400
 TIMER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.@:-]{0,254}\.timer$")
 CONTAINER_ACTIONS = {"start", "stop", "restart", "update", "remove"}
 COOKIE_SECURE = os.environ.get("GSA_COOKIE_SECURE", "1") != "0"
@@ -441,6 +444,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.send_json(200, json.loads(helper_call("apps", timeout=90)))
             except (RuntimeError, OSError, subprocess.TimeoutExpired, json.JSONDecodeError) as exc:
                 raise ApiError(502, "helper_failed", str(exc))
+        if path == "/api/power":
+            try:
+                return self.send_json(200, json.loads(helper_call("power", timeout=60)))
+            except (RuntimeError, OSError, subprocess.TimeoutExpired, json.JSONDecodeError) as exc:
+                raise ApiError(502, "helper_failed", str(exc))
         if path == "/api/auto-updates":
             try:
                 return self.send_json(200, json.loads(helper_call("auto-updates", timeout=90)))
@@ -518,8 +526,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 SESSIONS.pop(current[0], None)
                 sessions_save()
             return self.send_json(200, {"ok": True}, {"Set-Cookie": self._cookie("", 0)})
+        if path == "/api/shutdown" and data.get("wakeAt") not in (None, ""):
+            wake = data.get("wakeAt")
+            now = time.time()
+            if not isinstance(wake, int) or isinstance(wake, bool) or not now + WAKE_MIN_SECONDS <= wake <= now + WAKE_MAX_SECONDS:
+                raise ApiError(400, "invalid_wake_time", "The wake time must be between 2 minutes and a year from now.")
+            return self.send_json(202, create_job("shutdown", (str(wake),)))
         if path in ("/api/reboot", "/api/shutdown", "/api/upgrade", "/api/check-updates"):
             return self.send_json(202, create_job(path.rsplit("/", 1)[1]))
+        if path == "/api/wol":
+            action = str(data.get("action", ""))
+            iface = str(data.get("iface", ""))
+            if action not in ("enable", "disable"):
+                raise ApiError(400, "unsupported_action", "Unsupported action.")
+            if not IFACE_RE.fullmatch(iface):
+                raise ApiError(400, "invalid_iface", "Invalid network interface.")
+            return self.send_json(202, create_job("wol", (action, iface)))
         if path == "/api/service":
             action = str(data.get("action", ""))
             unit = str(data.get("unit", ""))

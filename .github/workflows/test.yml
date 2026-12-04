@@ -177,6 +177,42 @@ jobs:
           curl -fsS "${H[@]}" -d '{"action":"disable","unit":"gabo-server-admin-autoupdate.timer"}' "$BASE/api/timer"
           wait_job; grep -q '"failed"' job.json; grep -q 'protected' job.json
           curl -sS -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d '{}' "$BASE/api/shutdown" | grep -q 401
+      - name: Wake-on-LAN and scheduled power-on (never a real shutdown)
+        run: |
+          CSRF="$(curl -fsS -b jar "$BASE/api/status" | python3 -c 'import json,sys; print(json.load(sys.stdin)["csrf"])')"
+          H=(-b jar -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF")
+          wait_job() { for i in $(seq 1 600); do curl -fsS -b jar "$BASE/api/job" | grep -q '"status": "running"' || break; sleep 0.5; done; curl -fsS -b jar "$BASE/api/job" | tee job.json; echo; }
+          curl -fsS -b jar "$BASE/api/power" | tee power.json; echo
+          python3 - <<'PY'
+          import json
+          p = json.load(open("power.json"))
+          assert isinstance(p["cards"], list) and "supported" in p["rtc"], p
+          assert all(c["name"] not in ("lo", "docker0") for c in p["cards"]), p
+          wired = [c for c in p["cards"] if not c["wireless"]]
+          assert wired, p
+          open("iface.txt", "w").write(wired[0]["name"] + " " + ("1" if wired[0]["supported"] else "0") + chr(10))
+          PY
+          read -r IFACE SUPPORTED < iface.txt
+          curl -fsS "${H[@]}" -d "{\"action\":\"enable\",\"iface\":\"$IFACE\"}" "$BASE/api/wol"
+          wait_job
+          if [ "$SUPPORTED" = 1 ]; then
+            grep -q '"succeeded"' job.json
+            systemctl is-enabled gabo-server-admin-wol.service
+            curl -fsS "${H[@]}" -d "{\"action\":\"disable\",\"iface\":\"$IFACE\"}" "$BASE/api/wol"
+            wait_job; grep -q '"succeeded"' job.json
+            test ! -e /etc/systemd/system/gabo-server-admin-wol.service
+          else
+            grep -q '"failed"' job.json; grep -q 'does not support' job.json
+            test ! -e /etc/systemd/system/gabo-server-admin-wol.service
+          fi
+          for body in '{"action":"enable","iface":"eth0; reboot"}' '{"action":"x","iface":"eth0"}'; do
+            curl -sS -o /dev/null -w '%{http_code}' "${H[@]}" -d "$body" "$BASE/api/wol" | grep -q 400
+          done
+          # invalid wake times are refused before anything runs: the runner stays on
+          for wake in 5 '"soon"' "$(( $(date +%s) + 30 ))" "$(( $(date +%s) + 400 * 86400 ))"; do
+            curl -sS -o /dev/null -w '%{http_code}' "${H[@]}" -d "{\"wakeAt\":$wake}" "$BASE/api/shutdown" | grep -q 400
+          done
+          systemctl is-system-running || true
       - name: Recommended programs
         run: |
           CSRF="$(curl -fsS -b jar "$BASE/api/status" | python3 -c 'import json,sys; print(json.load(sys.stdin)["csrf"])')"

@@ -124,6 +124,11 @@ Commands that need root ask for sudo by themselves. Settings are stored in `/etc
   them on (installs the package if needed, sets `/etc/apt/apt.conf.d/20auto-upgrades`, enables the apt-daily timers).
 - **Timers**: scheduled tasks with their next and last run and its result; run now, enable, disable, log.
 - Shows when a restart is needed after updates; restarts or shuts down the server after a confirmation.
+- **Switching on remotely**: switches on Wake-on-LAN for the wired network card and keeps it on after restarts
+  (a small `gabo-server-admin-wol.service` runs `ethtool` at boot), with the MAC address and how to send the magic
+  packet. When shutting down, it can set a time for the server to switch itself back on (the motherboard's wake
+  alarm, `rtcwake`). Waking needs another device on the home network (a phone app, the router, another machine), and
+  Wake-on-LAN has to be allowed in the BIOS too.
 - Shows when a new app version is out, and updates itself from the UI.
 - English and Hungarian interface.
 - Sign-ins survive restarts and updates; repeated wrong passwords are blocked for 15 minutes.
@@ -136,7 +141,8 @@ This application performs privileged system administration, so:
 - The web process runs as the dedicated unprivileged `gabo-server-admin` user.
 - A root-owned helper (`/usr/local/libexec/gabo-server-admin-helper`, called through one sudo rule) accepts only
   fixed operations: listing services, listening ports and Docker containers, acting on a named, existing systemd
-  service, timer or container, running `apt-get` updates, switching automatic security updates, rebooting and shutting down, and installing or removing the programs of its
+  service, timer or container, running `apt-get` updates, switching automatic security updates and Wake-on-LAN, rebooting and
+  shutting down (with a wake alarm), and installing or removing the programs of its
   own fixed catalog (the page only sends a program's name; the commands, images and settings are in the helper).
   It does not expose a shell or arbitrary command execution.
 - App updates go through the systemd path unit described above, not through the helper.

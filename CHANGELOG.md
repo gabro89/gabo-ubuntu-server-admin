@@ -4,6 +4,15 @@
 
 ## Unreleased
 
+- **Switching on remotely** card on the overview. **Wake-on-LAN**: lists the network cards with their MAC and IP
+  address, whether each supports it and whether it is on; **Switch on** sets it with `ethtool` and keeps it on after
+  restarts with `gabo-server-admin-wol.service` (and tells NetworkManager, where it runs). Wi-Fi cards are marked, since
+  Wake-on-LAN needs a cable. When it is on, the card says how to wake the server: a phone app, the router, or
+  `wakeonlan <MAC>` from another machine; and that the BIOS has to allow it too.
+- **Scheduled power-on**: the Shut down dialog can set a time for the server to switch itself back on. The wake alarm of
+  the motherboard is set first (`rtcwake`); if that fails, the server stays on.
+- `gabo-server-admin uninstall` also removes the Wake-on-LAN unit.
+
 ## 0.10.0 – 2026-12-04
 
 - **Automatic security updates** in the System updates card: whether Ubuntu installs security fixes by itself

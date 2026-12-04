@@ -30,6 +30,8 @@ const state = {
   appsLoading: false,
   autoUpdates: null,     // /api/auto-updates answer
   autoUpdatesError: "",
+  power: null,           // /api/power answer: network cards and the wake alarm
+  powerError: "",
 };
 const SYSTEM_REFRESH_MS = 10000;
 
@@ -118,6 +120,7 @@ function renderAll() {
   renderApps();
   renderPackages();
   renderAutoUpdates();
+  renderPower();
   renderApp();
   renderJob();
 }
@@ -1438,6 +1441,159 @@ async function loadAutoUpdates() {
   renderTabs();
 }
 
+/* ------------------------------------------------------------------ power on: Wake-on-LAN, wake alarm */
+const wiredCards = () => ((state.power && state.power.cards) || []).filter((card) => !card.wireless);
+const wolCard = () => wiredCards().find((card) => card.enabled);
+
+function cardState(card) {
+  if (card.wireless) return ["neutral", t("pw_wireless")];
+  if (card.enabled && card.persistent) return ["good", t("pw_on")];
+  if (card.enabled) return ["warn", t("pw_on_until_reboot")];
+  if (!card.supported && state.power.ethtool) return ["neutral", t("pw_unsupported")];
+  return ["neutral", t("pw_off")];
+}
+
+function cardRow(card) {
+  const row = document.createElement("div");
+  row.className = "nic";
+  const [stateClass, stateText] = cardState(card);
+  const address = card.addresses.map((item) => item.address).join(", ");
+  const details = [address, card.speed ? t("pw_speed", card.speed) : "", card.state === "up" ? "" : t("pw_link_down")].filter(Boolean);
+  row.innerHTML = `<div class="nic-main"><strong>${escapeHtml(card.name)}</strong>`
+    + `${card.default ? ` <span class="badge neutral">${escapeHtml(t("pw_default"))}</span>` : ""}`
+    + `<code>${escapeHtml(card.mac.toUpperCase())}</code><small class="muted">${escapeHtml(details.join(" · "))}</small></div>`
+    + `<span class="badge ${stateClass}">${escapeHtml(stateText)}</span>`;
+  const actions = document.createElement("div");
+  actions.className = "actions";
+  if (card.enabled) {
+    if (!card.persistent) actions.append(actionButton(t("pw_keep"), "primary", () => setWol(card, true)));
+    actions.append(actionButton(t("pw_disable"), "secondary", () => setWol(card, false)));
+  } else if (!card.wireless && (card.supported || !state.power.ethtool)) {
+    actions.append(actionButton(t("pw_enable"), "primary", () => setWol(card, true)));
+  }
+  row.append(actions);
+  return row;
+}
+
+function renderPower() {
+  const target = $("#power-info");
+  if (state.powerError) {
+    target.innerHTML = `<p class="error">${escapeHtml(state.powerError)}</p>`;
+    return;
+  }
+  const power = state.power;
+  if (!power) {
+    target.innerHTML = `<p class="muted">${escapeHtml(t("pw_loading"))}</p>`;
+    return;
+  }
+  const parts = [];
+  const heading = (key) => {
+    const title = document.createElement("h3");
+    title.className = "subheading";
+    title.textContent = t(key);
+    return title;
+  };
+  const note = (text, className = "muted") => {
+    const p = document.createElement("p");
+    p.className = className;
+    p.textContent = text;
+    return p;
+  };
+  parts.push(heading("pw_wol"));
+  if (!power.cards.length) parts.push(note(t("pw_no_cards")));
+  parts.push(...power.cards.map(cardRow));
+  if (!power.ethtool && wiredCards().length) parts.push(note(t("pw_no_ethtool")));
+  if (!wiredCards().length && power.cards.length) parts.push(note(t("pw_only_wireless"), "error"));
+  const card = wolCard();
+  if (card) {
+    const broadcast = (card.addresses.find((item) => item.broadcast) || {}).broadcast || "";
+    const how = document.createElement("div");
+    how.className = "pw-how";
+    how.innerHTML = `<p>${escapeHtml(t("pw_how", card.mac.toUpperCase()))}</p><ul>`
+      + `<li>${escapeHtml(t("pw_how_phone", broadcast))}</li><li>${escapeHtml(t("pw_how_router"))}</li>`
+      + `<li>${escapeHtml(t("pw_how_linux"))}<pre class="cmd">wakeonlan ${escapeHtml(card.mac.toUpperCase())}</pre></li></ul>`;
+    parts.push(how);
+  }
+  if (wiredCards().length) parts.push(note(t("pw_bios")));
+  parts.push(heading("pw_alarm"));
+  if (!power.rtc.supported) parts.push(note(t("pw_alarm_none")));
+  else {
+    parts.push(note(t("pw_alarm_hint")));
+    if (power.rtc.alarm && power.rtc.alarm * 1000 > Date.now() && !power.rtc.localRtc) {
+      parts.push(note(t("pw_alarm_set", `${clockTime(power.rtc.alarm)} (${relativeTime(power.rtc.alarm)})`), ""));
+    }
+  }
+  target.replaceChildren(...parts);
+}
+
+async function setWol(card, enable) {
+  await startJob("/api/wol", { action: enable ? "enable" : "disable", iface: card.name });
+}
+
+async function loadPower() {
+  state.powerError = "";
+  try {
+    state.power = await request("/api/power");
+  } catch (error) {
+    if (error.status === 401) return;
+    state.power = null;
+    state.powerError = error.message;
+  }
+  renderPower();
+}
+
+/* "2026-12-05T07:00" for <input type="datetime-local">, in the browser's time zone */
+function localInputValue(date) {
+  const pad = (value) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function shutdownBody() {
+  const body = document.createElement("div");
+  body.className = "shutdown-body";
+  const text = document.createElement("p");
+  text.textContent = t("shutdown_confirm");
+  body.append(text);
+  const card = wolCard();
+  if (card) {
+    const wol = document.createElement("p");
+    wol.className = "muted";
+    wol.textContent = t("shutdown_wol", card.mac.toUpperCase());
+    body.append(wol);
+  }
+  if (state.power && !state.power.rtc.supported) return body;
+  const tomorrow = new Date();
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  tomorrow.setHours(7, 0, 0, 0);
+  const wake = document.createElement("div");
+  wake.className = "wake-option";
+  wake.innerHTML = `<label><input id="wake-on" type="checkbox"> ${escapeHtml(t("shutdown_wake"))}</label>`
+    + `<input id="wake-at" type="datetime-local" value="${localInputValue(tomorrow)}" disabled>`
+    + `<p class="muted">${escapeHtml(t("shutdown_wake_hint"))}</p>`;
+  const checkbox = wake.querySelector("#wake-on");
+  checkbox.addEventListener("change", () => { wake.querySelector("#wake-at").disabled = !checkbox.checked; });
+  body.append(wake);
+  return body;
+}
+
+async function shutdownServer() {
+  const body = shutdownBody();
+  if (!await askConfirm(t("shutdown_title"), body, t("shutdown_btn"), true)) return;
+  const checkbox = body.querySelector("#wake-on");
+  if (!checkbox || !checkbox.checked) {
+    await startJob("/api/shutdown");
+    notify(t("shutdown_started"));
+    return;
+  }
+  const wakeAt = Math.floor(new Date(body.querySelector("#wake-at").value).getTime() / 1000);
+  if (!Number.isFinite(wakeAt) || wakeAt < Date.now() / 1000 + 120) {
+    notify(t("err_invalid_wake_time"), true);
+    return;
+  }
+  await startJob("/api/shutdown", { wakeAt });
+  if (state.job && state.job.status !== "failed") notify(t("shutdown_started_wake", clockTime(wakeAt)));
+}
+
 function renderApp() {
   const status = state.status;
   if (!status) return;
@@ -1472,6 +1628,7 @@ function jobTitle(job) {
     return t(job.action === "app-install" ? "job_app_install" : "job_app_remove", app ? appText(app).name : job.args[0]);
   }
   if (job.action === "remove") return t("job_remove", job.args[0]);
+  if (job.action === "wol") return t(job.args[0] === "enable" ? "job_wol_enable" : "job_wol_disable", job.args[1]);
   if (job.action === "auto-updates") return t(job.args[0] === "enable" ? "job_au_enable" : "job_au_disable");
   return t(`job_${job.action.replaceAll("-", "_")}`);
 }
@@ -1497,7 +1654,7 @@ async function loadStatus() {
   renderApp();
   startSystemPoll();
   showView();
-  await Promise.all([loadSystem(), loadServices(), loadTimers(), loadContainers(), loadPorts(), loadAutoUpdates(), loadJob(), checkAppUpdate(false)]);
+  await Promise.all([loadSystem(), loadServices(), loadTimers(), loadContainers(), loadPorts(), loadAutoUpdates(), loadPower(), loadJob(), checkAppUpdate(false)]);
 }
 
 async function loadServices() {
@@ -1554,6 +1711,7 @@ async function loadJob() {
   if (job.action === "service" || job.action === "timer") await loadTimers();   // last run, result, enabled
   if (job.action === "container") await Promise.all([loadContainers(), loadPorts()]);   // also after a failed start
   if (job.action === "auto-updates" || job.action === "upgrade") await loadAutoUpdates();
+  if (job.action === "wol") await loadPower();
   if (job.action === "app-install" || job.action === "app-remove") {
     await Promise.all([loadApps(), loadServices(), loadContainers(), loadPorts()]);
   }
@@ -1670,11 +1828,8 @@ $("#refresh-ports").addEventListener("click", loadPorts);
 $("#refresh-containers").addEventListener("click", loadContainers);
 $("#refresh-apps").addEventListener("click", loadApps);
 $("#refresh-timers").addEventListener("click", loadTimers);
-$("#shutdown").addEventListener("click", async () => {
-  if (!window.confirm(t("shutdown_confirm"))) return;
-  await startJob("/api/shutdown");
-  notify(t("shutdown_started"));
-});
+$("#shutdown").addEventListener("click", shutdownServer);
+$("#refresh-power").addEventListener("click", loadPower);
 window.addEventListener("hashchange", showView);
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden && state.systemPoll) loadSystem();   // fresh numbers when the tab comes back

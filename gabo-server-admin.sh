@@ -146,8 +146,10 @@ case "$CMD" in
     IFS= read -r a </dev/tty || a=""
     case "$(printf '%s' "$a" | tr '[:upper:]' '[:lower:]')" in y|yes|i|igen) ;; *) die "Megszakítva." "Cancelled." ;; esac
     systemctl disable --now "$SERVICE" gabo-server-admin-update.path gabo-server-admin-autoupdate.timer >/dev/null 2>&1 || true
+    systemctl disable gabo-server-admin-wol.service >/dev/null 2>&1 || true
     rm -f "$UNIT" "$BIN" /etc/systemd/system/gabo-server-admin-update.service /etc/systemd/system/gabo-server-admin-update.path \
           /etc/systemd/system/gabo-server-admin-autoupdate.service /etc/systemd/system/gabo-server-admin-autoupdate.timer \
+          /etc/systemd/system/gabo-server-admin-wol.service \
           /etc/sudoers.d/gabo-server-admin /usr/local/libexec/gabo-server-admin-helper /var/log/gabo-server-admin-update.log
     rm -rf /var/lib/gabo-server-admin
     systemctl daemon-reload

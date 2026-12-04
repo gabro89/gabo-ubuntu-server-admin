@@ -33,6 +33,15 @@ AUTO_UPDATES_LOG = "/var/log/unattended-upgrades/unattended-upgrades.log"
 AUTO_UPDATES_KEYS = ("APT::Periodic::Update-Package-Lists", "APT::Periodic::Unattended-Upgrade", "APT::Periodic::Enable")
 AUTO_UPDATES_TIMERS = ("apt-daily.timer", "apt-daily-upgrade.timer")
 AUTO_UPDATES_LINE = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d),\d+ (\w+) (.*)$")
+# powering on: Wake-on-LAN and the RTC wake alarm
+NET_DIR = "/sys/class/net"
+IFACE_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,15}$")
+ETHTOOL_PATHS = ("/usr/sbin/ethtool", "/sbin/ethtool")
+WOL_UNIT = "gabo-server-admin-wol.service"
+WOL_UNIT_FILE = "/etc/systemd/system/" + WOL_UNIT
+RTC_WAKEALARM = "/sys/class/rtc/rtc0/wakealarm"
+WAKE_MIN_SECONDS = 2 * 60
+WAKE_MAX_SECONDS = 366 * 86400
 SIZE_UNITS = {
     "b": 1, "kb": 1000, "mb": 1000 ** 2, "gb": 1000 ** 3, "tb": 1000 ** 4,
     "kib": 1024, "mib": 1024 ** 2, "gib": 1024 ** 3, "tib": 1024 ** 4,
@@ -406,6 +415,177 @@ def set_auto_updates(enable):
 def auto_updates_log():
     lines = read_tail(AUTO_UPDATES_LOG, 128 * 1024).splitlines()
     return "\n".join(lines[-LOG_LINES:])
+
+
+# ------------------------------------------------------------------ Wake-on-LAN, wake alarm
+def read_sys(path):
+    try:
+        with open(path, encoding="utf-8") as handle:
+            return handle.read().strip()
+    except OSError:
+        return ""
+
+
+def ethtool_binary():
+    return next((path for path in ETHTOOL_PATHS if os.access(path, os.X_OK)), "")
+
+
+def parse_ethtool_wol(text):
+    """`ethtool <iface>`: the Wake-on modes the card supports and the ones switched on ("g" = magic packet)."""
+    supports = re.search(r"^\s*Supports Wake-on:\s*(\S+)", text, re.M)
+    current = re.search(r"^\s*Wake-on:\s*(\S+)", text, re.M)
+    return (supports.group(1) if supports else ""), (current.group(1) if current else "")
+
+
+def wol_unit_iface():
+    """The interface the boot-time unit switches Wake-on-LAN on for, if the unit is there."""
+    match = re.search(r"^ExecStart=\S+ -s (\S+) wol g$", read_sys(WOL_UNIT_FILE), re.M)
+    return match.group(1) if match else ""
+
+
+def ip_json(*args):
+    try:
+        return json.loads(run(["/usr/sbin/ip" if os.access("/usr/sbin/ip", os.X_OK) else "/sbin/ip", "-j", *args],
+                              timeout=30).stdout or "[]")
+    except (RuntimeError, ValueError):
+        return []
+
+
+def network_cards():
+    """The physical network cards (no loopback, bridges, Docker, VPN or other virtual interfaces)."""
+    ethtool = ethtool_binary()
+    routes = {route.get("dev") for route in ip_json("route", "show", "default")}
+    addresses = {item.get("ifname"): item.get("addr_info") or [] for item in ip_json("-4", "addr", "show")}
+    unit_iface = wol_unit_iface()
+    unit_on = unit_iface and subprocess.run(["/usr/bin/systemctl", "is-enabled", "--quiet", WOL_UNIT],
+                                            timeout=30, check=False).returncode == 0
+    cards = []
+    for name in sorted(os.listdir(NET_DIR)) if os.path.isdir(NET_DIR) else []:
+        base = os.path.join(NET_DIR, name)
+        if not IFACE_RE.fullmatch(name) or not os.path.exists(os.path.join(base, "device")):
+            continue
+        wireless = os.path.exists(os.path.join(base, "wireless")) or os.path.exists(os.path.join(base, "phy80211"))
+        supports, current = "", ""
+        if ethtool and not wireless:
+            result = subprocess.run([ethtool, name], capture_output=True, text=True, timeout=30, check=False,
+                                    env={"LC_ALL": "C", "PATH": "/usr/sbin:/usr/bin:/sbin:/bin"})
+            supports, current = parse_ethtool_wol(result.stdout)
+        speed = read_sys(os.path.join(base, "speed"))
+        cards.append({
+            "name": name,
+            "mac": read_sys(os.path.join(base, "address")),
+            "state": read_sys(os.path.join(base, "operstate")),
+            "speed": int(speed) if speed.isdigit() else None,
+            "wireless": wireless,
+            "default": name in routes,
+            "addresses": [{"address": info.get("local"), "broadcast": info.get("broadcast", ""), "prefix": info.get("prefixlen")}
+                          for info in addresses.get(name, []) if info.get("local")],
+            "supported": "g" in supports,
+            "enabled": "g" in current,
+            "persistent": bool(unit_on) and unit_iface == name,
+        })
+    return sorted(cards, key=lambda card: (not card["default"], card["wireless"], card["name"]))
+
+
+def rtc_status():
+    alarm = read_sys(RTC_WAKEALARM)
+    local_rtc = "LocalRTC=yes" in subprocess.run(["/usr/bin/timedatectl", "show", "--property=LocalRTC"],
+                                                 capture_output=True, text=True, timeout=30, check=False).stdout
+    return {"supported": os.path.exists(RTC_WAKEALARM), "alarm": int(alarm) if alarm.isdigit() else None,
+            "localRtc": local_rtc}
+
+
+def power_status():
+    return {"cards": network_cards(), "ethtool": bool(ethtool_binary()), "rtc": rtc_status()}
+
+
+def wol_unit_text(ethtool, iface):
+    return """[Unit]
+Description=Gabo Ubuntu Server Admin - Wake-on-LAN on {iface}
+After=network.target
+
+[Service]
+Type=oneshot
+ExecStart={ethtool} -s {iface} wol g
+
+[Install]
+WantedBy=multi-user.target
+""".format(ethtool=ethtool, iface=iface)
+
+
+def network_manager_wol(iface, mode, log):
+    """NetworkManager sets Wake-on-LAN itself when a connection comes up, so its connection is told too."""
+    if not os.access("/usr/bin/nmcli", os.X_OK) or not unit_active("NetworkManager.service"):
+        return
+    result = subprocess.run(["/usr/bin/nmcli", "-g", "GENERAL.CONNECTION", "device", "show", iface],
+                            capture_output=True, text=True, timeout=30, check=False)
+    connection = result.stdout.strip()
+    if result.returncode or not connection or connection == "--":
+        return
+    subprocess.run(["/usr/bin/nmcli", "connection", "modify", connection, "802-3-ethernet.wake-on-lan", mode],
+                   capture_output=True, timeout=30, check=False)
+    log.append("NetworkManager ({}): 802-3-ethernet.wake-on-lan {}".format(connection, mode))
+
+
+def set_wol(iface, enable):
+    if not IFACE_RE.fullmatch(iface):
+        raise ValueError("Invalid network interface.")
+    log = []
+    if enable and not ethtool_binary():
+        run(["/usr/bin/apt-get", "update"], timeout=30 * 60)
+        apt_install(["ethtool"], log)
+    card = next((card for card in network_cards() if card["name"] == iface), None)
+    if not card:
+        raise ValueError("Unknown network card.")
+    ethtool = ethtool_binary()
+    if not enable:
+        if ethtool and not card["wireless"]:
+            subprocess.run([ethtool, "-s", iface, "wol", "d"], capture_output=True, timeout=30, check=False)
+        if wol_unit_iface() == iface:
+            subprocess.run(["/usr/bin/systemctl", "disable", WOL_UNIT], capture_output=True, timeout=60, check=False)
+            os.remove(WOL_UNIT_FILE)
+            run(["/usr/bin/systemctl", "daemon-reload"], timeout=60)
+        network_manager_wol(iface, "ignore", log)
+        log.append("Wake-on-LAN is off on {}.".format(iface))
+        return "\n".join(log)
+    if card["wireless"]:
+        raise ValueError("Wake-on-LAN works only over a cable; {} is a wireless card.".format(iface))
+    if not card["supported"]:
+        raise ValueError("The network card {} does not support waking by a magic packet.".format(iface))
+    run([ethtool, "-s", iface, "wol", "g"], timeout=30)
+    log.append("$ ethtool -s {} wol g".format(iface))
+    write_file(WOL_UNIT_FILE, wol_unit_text(ethtool, iface))
+    run(["/usr/bin/systemctl", "daemon-reload"], timeout=60)
+    run(["/usr/bin/systemctl", "enable", WOL_UNIT], timeout=60)
+    log.append("{}: switches it on at every boot".format(WOL_UNIT_FILE))
+    network_manager_wol(iface, "magic", log)
+    if not next(card for card in network_cards() if card["name"] == iface)["enabled"]:
+        raise RuntimeError("The card did not accept the setting (ethtool still shows it off).")
+    log.append("Wake-on-LAN is on on {} ({}).".format(iface, card["mac"]))
+    return "\n".join(log)
+
+
+def checked_wake_time(text):
+    if not text.isdigit():
+        raise ValueError("Invalid wake time.")
+    wake = int(text)
+    now = int(time.time())
+    if not now + WAKE_MIN_SECONDS <= wake <= now + WAKE_MAX_SECONDS:
+        raise ValueError("The wake time must be between 2 minutes and a year from now.")
+    return wake
+
+
+def shutdown(wake_text=""):
+    """Powers off; with a wake time, only after the RTC wake alarm has been set (rtcwake knows a local-time RTC)."""
+    output = ""
+    if wake_text:
+        wake = checked_wake_time(wake_text)
+        if not os.path.exists(RTC_WAKEALARM):
+            raise ValueError("This machine has no wake alarm (RTC), so it cannot switch itself on.")
+        output = run(["/usr/sbin/rtcwake", "-m", "no", "-t", str(wake)], timeout=60).stdout
+        if not read_sys(RTC_WAKEALARM).isdigit():
+            raise RuntimeError("The wake alarm was not accepted; the server stays on.")
+    return output + run(["/usr/bin/systemctl", "poweroff"], timeout=30).stdout
 
 
 def split_address(local):
@@ -1092,7 +1272,15 @@ def dispatch(args):
     if args == ["reboot"]:
         return run(["/usr/bin/systemctl", "reboot"], timeout=30).stdout
     if args == ["shutdown"]:
-        return run(["/usr/bin/systemctl", "poweroff"], timeout=30).stdout
+        return shutdown()
+    if len(args) == 2 and args[0] == "shutdown":
+        return shutdown(args[1])
+    if args == ["power"]:
+        return power_status()
+    if len(args) == 3 and args[0] == "wol":
+        if args[1] not in ("enable", "disable"):
+            raise ValueError("Unsupported action.")
+        return set_wol(args[2], args[1] == "enable")
     if args == ["timers"]:
         return timer_inventory()
     if len(args) == 3 and args[0] == "timer":
