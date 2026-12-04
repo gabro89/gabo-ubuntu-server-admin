@@ -4,6 +4,12 @@
 
 ## Unreleased
 
+- The setup wizard is set up for the home network and asks fewer questions: no more questions about where it is
+  reachable from or HTTPS. It listens on every address and you open it from a browser at `http://SERVER_IP:28100/`.
+  If `ufw` or `firewalld` is on, the port is opened for the local network only, without asking.
+  (`--host 127.0.0.1 --https` still sets it up behind an HTTPS reverse proxy.)
+- The admin password needs at least 8 characters instead of 14.
+
 ## 0.2.0 – 2026-12-04
 
 - New setup wizard, like Gabo Commander's: English or Hungarian, port with a free-port check, where it is reachable

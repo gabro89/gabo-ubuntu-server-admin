@@ -176,7 +176,7 @@ case "$CMD" in
       "$C" "version" "$N" "$(m 'telepített verzió' 'installed version')" \
       "$C" "check" "$N" "$(m 'van-e új verzió a GitHubon' 'is there a new version on GitHub')" \
       "$C" "update [--force]" "$N" "$(m 'frissítés a legújabb verzióra és újraindítás' 'update to the latest version and restart')" \
-      "$C" "config" "$N" "$(m 'a telepítő varázsló újra (port, HTTPS, jelszó…)' 'run the setup wizard again (port, HTTPS, password…)')" \
+      "$C" "config" "$N" "$(m 'a telepítő varázsló újra (port, jelszó, frissítések)' 'run the setup wizard again (port, password, updates)')" \
       "$C" "password" "$N" "$(m 'jelszó módosítása' 'change the password')" \
       "$C" "restart | start | stop" "$N" "$(m 'szolgáltatás kezelése' 'control the service')" \
       "$C" "logs" "$N" "$(m 'napló (Ctrl+C: kilépés)' 'log (Ctrl+C to quit)')" \

@@ -27,17 +27,17 @@ The **setup wizard** asks a few questions. Press Enter to accept the default for
 
 1. **Language** of the wizard and the default language of the UI
 2. **Port**, default **28100**. The wizard checks that the port is free and suggests another one if it isn't.
-3. **Where it is reachable from**: only this machine (`127.0.0.1`, behind an HTTPS proxy or an SSH tunnel; recommended),
-   the whole network, or a specific address
-4. **HTTPS or plain HTTP** in the browser. With HTTPS the sign-in cookie is marked Secure, so it only travels
-   over an encrypted connection. Choose plain HTTP for an SSH tunnel or a trusted local network.
-5. **Password**, at least 14 characters, stored as a PBKDF2 hash, never in plain text
-6. **Updates**: whether the UI should tell you when a new version is out, and allow updating from there.
+3. **Password**, at least 8 characters, stored as a PBKDF2 hash, never in plain text
+4. **Updates**: whether the UI should tell you when a new version is out, and allow updating from there.
    Optionally **automatic updates**: new app versions are installed by themselves every night between 4 and 5 am
    (log: `sudo journalctl -u gabo-server-admin-autoupdate`). Ubuntu packages are never upgraded automatically.
 
-The wizard also installs missing packages (`python3`, `git`, `sudo`), opens the port in `ufw`/`firewalld` if you
-ask it to, and sets the program up as a **systemd service** that starts on every boot.
+The app is set up for the **home network**: it listens on every address of the server, and you open it from a
+browser on any machine of the network at `http://SERVER_IP:28100/`. If `ufw` or `firewalld` is on, the wizard opens
+the port for the local network only (192.168.x, 10.x, 172.16–31.x), without asking.
+
+The wizard also installs missing packages (`python3`, `git`, `sudo`) and sets the program up as a
+**systemd service** that starts on every boot.
 
 To just **look at the wizard** without installing anything, run `bash install.sh --demo`. It asks every question,
 then only lists what it would do. It needs no root or systemd, so it also runs in Git Bash on Windows.
@@ -45,12 +45,13 @@ then only lists what it would do. It needs no root or systemd, so it also runs i
 For an unattended install:
 
 ```bash
-sudo GSA_PASSWORD='a long password here' bash install.sh --yes --lang en --port 28100 --https
+sudo GSA_PASSWORD='your password' bash install.sh --yes --lang en --port 28100
 ```
 
-### HTTPS with Caddy
+### Advanced: behind an HTTPS reverse proxy
 
-With the default settings (`127.0.0.1` and HTTPS) put a reverse proxy with TLS on the same server, for example Caddy:
+To reach it only through an HTTPS proxy on the same server (e.g. Caddy) instead of the home network, install with
+`--host 127.0.0.1 --https`. The app then listens only on localhost and marks the sign-in cookie Secure:
 
 ```caddy
 admin.example.com {
@@ -58,18 +59,7 @@ admin.example.com {
 }
 ```
 
-Then open `https://admin.example.com`. For a LAN-only setup use a private DNS name and restrict the proxy with a firewall.
-
-### Through an SSH tunnel
-
-If you chose *plain HTTP* and *only this machine*, open a tunnel from your computer and keep it running:
-
-```bash
-ssh -L 28100:127.0.0.1:28100 YOUR_USER@YOUR_SERVER
-```
-
-Then open `http://127.0.0.1:28100`. The connection is carried inside SSH.
-To switch between HTTPS and plain HTTP later, run `sudo gabo-server-admin config`.
+Running `sudo gabo-server-admin config` later sets it back to the home network unless you pass the same options.
 
 ## Update
 
@@ -93,7 +83,7 @@ outside the web service. The log is in `/var/log/gabo-server-admin-update.log`.
 | `gabo-server-admin version` | installed version |
 | `sudo gabo-server-admin check` | is there a new version on GitHub |
 | `sudo gabo-server-admin update` | update to the latest version and restart |
-| `sudo gabo-server-admin config` | run the setup wizard again (port, HTTPS, password…) |
+| `sudo gabo-server-admin config` | run the setup wizard again (port, password, updates) |
 | `sudo gabo-server-admin password` | change the password |
 | `sudo gabo-server-admin restart` | restart the service (`start` and `stop` also work) |
 | `sudo gabo-server-admin logs` | follow the log |
@@ -123,8 +113,8 @@ This application performs privileged system administration, so:
   It does not expose a shell or arbitrary command execution.
 - App updates go through the systemd path unit described above, not through the helper.
 
-Keep it on a trusted network and put it behind HTTPS. Do not open the port directly to the internet;
-use a VPN (Tailscale, WireGuard) or an HTTPS reverse proxy.
+On the home network the browser talks plain HTTP to it, so use it only on a network you trust, and never forward
+the port to the internet on your router. To reach it from outside, use a VPN (Tailscale, WireGuard).
 
 ## Development
 

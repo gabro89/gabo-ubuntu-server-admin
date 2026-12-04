@@ -10,12 +10,13 @@
 #   Non-interactive (the first install needs GSA_PASSWORD or GSA_PASSWORD_HASH in the environment):
 #     sudo GSA_PASSWORD='a long password' bash install.sh --yes --lang en --port 28100
 #
-#   Options: --yes  --lang hu|en  --port N  --host ADDR  --https / --no-https  --no-update-check
+#   Options: --yes  --lang hu|en  --port N  --no-update-check
 #            --auto-update / --no-auto-update   (install new app versions by itself every night, 4–5 am)
 #            --apply      (rewrite the service from the saved settings, no questions – used by "gabo-server-admin update")
 #            --password   (only change the password)
 #            --demo       (walk through the wizard without changing anything; no root or systemd needed,
 #                          also runs in Git Bash on Windows)
+#   Advanced: --host 127.0.0.1 --https   (only behind an HTTPS reverse proxy, instead of the home network)
 #
 # The program lives in /opt/gabo-ubuntu-server-admin as a git clone, so "sudo gabo-server-admin update" can pull
 # new versions. The web process runs as the unprivileged "gabo-server-admin" user; a root-owned helper accepts
@@ -42,7 +43,7 @@ AUTO_TIMER=/etc/systemd/system/gabo-server-admin-autoupdate.timer
 BIN=/usr/local/bin/gabo-server-admin
 SERVICE=gabo-server-admin
 DEFAULT_PORT=28100
-MIN_PW=14
+MIN_PW=8
 
 ORIG_ARGS=("$@")
 MODE=wizard
@@ -63,7 +64,7 @@ while [ $# -gt 0 ]; do
     --auto-update) OPT_AUTO=1 ;;
     --no-auto-update) OPT_AUTO=0 ;;
     --demo) DEMO=1 ;;
-    -h|--help) sed -n '2,23p' "${BASH_SOURCE[0]:-/dev/null}" 2>/dev/null | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,24p' "${BASH_SOURCE[0]:-/dev/null}" 2>/dev/null | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "Unknown option / ismeretlen kapcsoló: $1" >&2; exit 2 ;;
   esac
   shift
@@ -113,7 +114,7 @@ box() {
   printf '%s╰%s╯%s\n' "$col" "$(rule $((w + 2)))" "$N"
 }
 row() { printf '%s %s' "$(pad "$1" 22)" "$2"; }   # summary line: key + value
-STEPS=5
+STEPS=3
 step() {   # step N "cím" "title"   → ●●○○○  2/5  Access
   local d="" k
   for ((k = 1; k <= STEPS; k++)); do if [ "$k" -le "$1" ]; then d+="●"; else d+="○"; fi; done
@@ -340,8 +341,8 @@ ask_password() {   # sets NEW_HASH
     choose choice 1 "$(m 'Megtartom' 'Keep it')" "$(m 'Új jelszót adok meg' 'Set a new password')"
     [ "$choice" = 1 ] && return 0
   else
-    say "A belépéshez jelszó kell. Legalább $MIN_PW karakter legyen: ez a felület rootként tud műveleteket végezni." \
-        "Signing in needs a password of at least $MIN_PW characters: this UI can run operations as root."
+    say "A belépéshez jelszó kell, legalább $MIN_PW karakter." \
+        "Signing in needs a password of at least $MIN_PW characters."
   fi
   while :; do
     ask_secret pw "Jelszó" "Password"
@@ -542,8 +543,14 @@ fi
 NEW_LANG="${OPT_LANG:-${CUR_LANG:-$L}}"
 [ "$MODE" = wizard ] && [ -z "$OPT_LANG" ] && NEW_LANG="$L"
 NEW_PORT="${OPT_PORT:-${CUR_PORT:-$DEFAULT_PORT}}"
-NEW_HOST="${OPT_HOST:-${CUR_HOST:-127.0.0.1}}"
-NEW_HTTPS="${OPT_HTTPS:-${CUR_HTTPS:-1}}"
+NEW_HOST="${OPT_HOST:-${CUR_HOST:-0.0.0.0}}"
+NEW_HTTPS="${OPT_HTTPS:-${CUR_HTTPS:-0}}"
+if [ "$MODE" = wizard ]; then
+  # the wizard sets it up for the home network: every address, plain HTTP in the browser
+  # (--host 127.0.0.1 --https for an HTTPS reverse proxy instead)
+  [ -n "$OPT_HOST" ] || NEW_HOST=0.0.0.0
+  [ -n "$OPT_HTTPS" ] || NEW_HTTPS=0
+fi
 NEW_UPD="${OPT_UPD:-${CUR_UPD:-1}}"
 NEW_AUTO="${OPT_AUTO:-${CUR_AUTO:-0}}"
 NEW_HASH="$CUR_HASH"
@@ -571,48 +578,15 @@ if [ "$MODE" = wizard ]; then
     fi
     break
   done
+  say "A böngészőből az otthoni hálózatról éred el: http://SZERVER_IP:$NEW_PORT/" \
+      "You reach it from a browser on your home network: http://SERVER_IP:$NEW_PORT/"
 
-  # 2. access
-  step 2 "Honnan lehessen elérni?" "Where should it be reachable from?"
-  hc=1
-  case "$NEW_HOST" in 127.0.0.1) hc=1 ;; 0.0.0.0) hc=2 ;; *) hc=3 ;; esac
-  if [ "$ASSUME_YES" = 0 ] && [ -z "$OPT_HOST" ]; then
-    choose hc "$hc" \
-      "$(m 'Csak erről a gépről (127.0.0.1) – HTTPS proxy vagy SSH-alagút mögé (ajánlott)' 'Only from this machine (127.0.0.1) – behind an HTTPS proxy or SSH tunnel (recommended)')" \
-      "$(m 'A hálózatról (minden címen figyel: 0.0.0.0)' 'From the network (listen on all addresses: 0.0.0.0)')" \
-      "$(m 'Megadott címen…' 'A specific address…')"
-    case "$hc" in
-      1) NEW_HOST=127.0.0.1 ;;
-      2) NEW_HOST=0.0.0.0 ;;
-      3) while :; do
-           ask NEW_HOST "Cím (IP)" "Address (IP)" "$([ "$NEW_HOST" = 0.0.0.0 ] || [ "$NEW_HOST" = 127.0.0.1 ] && echo '' || echo "$NEW_HOST")"
-           [[ "$NEW_HOST" =~ ^[A-Za-z0-9.:_-]+$ ]] && break
-           warn "Érvénytelen cím." "Invalid address."
-         done ;;
-    esac
-  fi
-
-  # 3. HTTPS
-  step 3 "Hogyan nyitod meg a böngészőben?" "How will you open it in the browser?"
-  say "HTTPS-en a bejelentkezési süti csak titkosított kapcsolaton megy át (Secure süti)." \
-      "Over HTTPS the sign-in cookie only travels over an encrypted connection (Secure cookie)."
-  if [ "$ASSUME_YES" = 0 ] && [ -z "$OPT_HTTPS" ]; then
-    choose sc "$([ "$NEW_HTTPS" = 0 ] && echo 2 || echo 1)" \
-      "$(m 'HTTPS-en, fordított proxyn át (pl. Caddy) – ajánlott' 'Over HTTPS, through a reverse proxy (e.g. Caddy) – recommended')" \
-      "$(m 'Sima HTTP-n (SSH-alagúton, vagy megbízható belső hálón)' 'Plain HTTP (through an SSH tunnel, or on a trusted local network)')"
-    [ "$sc" = 1 ] && NEW_HTTPS=1 || NEW_HTTPS=0
-  fi
-  if [ "$NEW_HTTPS" = 0 ] && [ "$NEW_HOST" != 127.0.0.1 ]; then
-    warn "Sima HTTP-n a hálózaton a jelszó titkosítatlanul utazik. Csak megbízható hálózaton használd!" \
-         "Over plain HTTP on the network the password travels unencrypted. Use it only on a trusted network!"
-  fi
-
-  # 4. password
-  step 4 "Jelszó" "Password"
+  # 2. password
+  step 2 "Jelszó" "Password"
   if [ "$ASSUME_YES" = 0 ]; then ask_password; fi
 
-  # 5. updates
-  step 5 "Frissítések" "Updates"
+  # 3. updates
+  step 3 "Frissítések" "Updates"
   say "Naponta egyszer megnézi a GitHubon, van-e új verzió, és jelzi (csak a verziószámot tölti le)." \
       "It checks GitHub once a day for a new version and shows a notice (it only downloads the version number)."
   say "Ilyenkor a felületről egy kattintással frissíthető is (ugyanaz, mint a sudo gabo-server-admin update)." \
@@ -649,6 +623,10 @@ case "$NEW_AUTO" in 0|1) ;; *) NEW_AUTO=0 ;; esac
 case "$NEW_LANG" in hu|en) ;; *) NEW_LANG=en ;; esac
 L="$NEW_LANG"
 
+access_text() {
+  if [ "$NEW_HOST" = 0.0.0.0 ] && [ "$NEW_HTTPS" = 0 ]; then m 'otthoni hálózat, böngészőből (HTTP)' 'home network, from a browser (HTTP)'
+  else printf '%s, %s' "$NEW_HOST" "$([ "$NEW_HTTPS" = 1 ] && echo HTTPS || echo HTTP)"; fi
+}
 if [ "$MODE" = wizard ]; then
   onoff() { if [ "$1" = 1 ]; then m 'be' 'on'; else m 'ki' 'off'; fi; }
   echo
@@ -657,8 +635,7 @@ if [ "$MODE" = wizard ]; then
     "$(row "$(m 'Mappa' 'Folder')" "$DEST")" \
     "$(row "$(m 'Felhasználó' 'User')" "$APP_USER")" \
     "$(row Port "$NEW_PORT")" \
-    "$(row "$(m 'Cím' 'Address')" "$NEW_HOST")" \
-    "$(row "$(m 'Böngésző' 'Browser')" "$([ "$NEW_HTTPS" = 1 ] && echo HTTPS || m "${Y}sima HTTP${N}" "${Y}plain HTTP${N}")")" \
+    "$(row "$(m 'Elérés' 'Access')" "$(access_text)")" \
     "$(row "$(m 'Nyelv' 'Language')" "$NEW_LANG")" \
     "$(row "$(m 'Frissítésjelzés' 'Update notice')" "$(onoff "$NEW_UPD")")" \
     "$(row "$(m 'Automatikus frissítés' 'Automatic update')" "$(onoff "$NEW_AUTO")")"
@@ -689,31 +666,21 @@ if [ "$MODE" = apply ]; then
 fi
 
 # ------------------------------------------------------------------ firewall
+# no question: if a firewall is on, the port is opened for the local network only (192.168.x, 10.x, 172.16-31.x)
 fw_run() { if [ "$DEMO" = 1 ]; then demo "$*" "$*" >&2; else "$@"; fi; }   # demo: only prints it
+LAN_NETS="192.168.0.0/16 10.0.0.0/8 172.16.0.0/12"
 if [ "$NEW_HOST" != 127.0.0.1 ]; then
   if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: active"; then
-    title "Tűzfal (ufw)" "Firewall (ufw)"
-    if [ "$ASSUME_YES" = 1 ]; then
-      say "Az ufw aktív. Ha nem éred el:  sudo ufw allow from 192.168.0.0/16 to any port $NEW_PORT proto tcp" \
-          "ufw is active. If you can't reach it:  sudo ufw allow from 192.168.0.0/16 to any port $NEW_PORT proto tcp"
-    else
-      choose fw 1 \
-        "$(m 'Engedélyezés a belső hálózatról (192.168.x, 10.x, 172.16-31.x)' 'Allow from the local network (192.168.x, 10.x, 172.16-31.x)')" \
-        "$(m 'Engedélyezés mindenhonnan' 'Allow from anywhere')" \
-        "$(m 'Nem nyúlok a tűzfalhoz' "Don't touch the firewall")"
-      case "$fw" in
-        1) for net in 192.168.0.0/16 10.0.0.0/8 172.16.0.0/12; do
-             fw_run ufw allow from "$net" to any port "$NEW_PORT" proto tcp comment 'Gabo Server Admin' >/dev/null
-           done; ok "ufw: engedélyezve a belső hálózatról." "ufw: allowed from the local network." ;;
-        2) fw_run ufw allow "$NEW_PORT/tcp" comment 'Gabo Server Admin' >/dev/null; ok "ufw: engedélyezve." "ufw: allowed." ;;
-      esac
-    fi
+    for net in $LAN_NETS; do
+      fw_run ufw allow from "$net" to any port "$NEW_PORT" proto tcp comment 'Gabo Server Admin' >/dev/null
+    done
+    ok "Tűzfal (ufw): a $NEW_PORT port nyitva a helyi hálózatról." "Firewall (ufw): port $NEW_PORT is open from the local network."
   elif command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then
-    title "Tűzfal (firewalld)" "Firewall (firewalld)"
-    if yesno "Megnyissam a(z) $NEW_PORT/tcp portot?" "Open port $NEW_PORT/tcp?" y; then
-      fw_run firewall-cmd --permanent --add-port="$NEW_PORT/tcp" >/dev/null && fw_run firewall-cmd --reload >/dev/null
-      ok "firewalld: port megnyitva." "firewalld: port opened."
-    fi
+    for net in $LAN_NETS; do
+      fw_run firewall-cmd --permanent --add-rich-rule="rule family=ipv4 source address=$net port port=$NEW_PORT protocol=tcp accept" >/dev/null
+    done
+    fw_run firewall-cmd --reload >/dev/null
+    ok "Tűzfal (firewalld): a $NEW_PORT port nyitva a helyi hálózatról." "Firewall (firewalld): port $NEW_PORT is open from the local network."
   fi
 fi
 
@@ -729,6 +696,10 @@ else
 fi
 echo
 box "$G" "$(m 'Kész!' 'Done!')" "${done_lines[@]}"
+if [ "$NEW_HTTPS" = 0 ] && [ "$NEW_HOST" != 127.0.0.1 ]; then
+  say "   Csak az otthoni hálózaton használd: ne nyisd meg a portot a routeren az internet felé." \
+      "   Use it only on your home network: don't forward the port to the internet on your router."
+fi
 if [ "$NEW_HOST" = 127.0.0.1 ] && [ "$NEW_HTTPS" = 0 ]; then
   say "   Távolról SSH-alagúttal:  ssh -L $NEW_PORT:127.0.0.1:$NEW_PORT $(hostname)  → http://localhost:$NEW_PORT/" \
       "   Remotely via SSH tunnel: ssh -L $NEW_PORT:127.0.0.1:$NEW_PORT $(hostname)  → http://localhost:$NEW_PORT/"
@@ -739,7 +710,7 @@ say "   A szerver újraindítása után magától elindul. Hasznos parancsok:" \
 printf '     %-36s %s\n' \
   "sudo gabo-server-admin update" "$(m 'frissítés a legújabb verzióra' 'update to the latest version')" \
   "sudo gabo-server-admin status" "$(m 'fut-e, verzió, cím' 'running?, version, address')" \
-  "sudo gabo-server-admin config" "$(m 'ez a varázsló újra (port, HTTPS, jelszó…)' 'this wizard again (port, HTTPS, password…)')" \
+  "sudo gabo-server-admin config" "$(m 'ez a varázsló újra (port, jelszó, frissítések)' 'this wizard again (port, password, updates)')" \
   "sudo gabo-server-admin password" "$(m 'jelszó módosítása' 'change the password')" \
   "sudo gabo-server-admin logs" "$(m 'napló' 'log')" \
   "gabo-server-admin help" "$(m 'az összes parancs' 'all commands')"
