@@ -40,6 +40,8 @@ ETHTOOL_PATHS = ("/usr/sbin/ethtool", "/sbin/ethtool")
 WOL_UNIT = "gabo-server-admin-wol.service"
 WOL_UNIT_FILE = "/etc/systemd/system/" + WOL_UNIT
 RTC_WAKEALARM = "/sys/class/rtc/rtc0/wakealarm"
+AUTH_LOG = "/var/log/auth.log"
+FAIL2BAN_JAIL = "/etc/fail2ban/jail.d/gabo-server-admin.local"
 WAKE_MIN_SECONDS = 2 * 60
 WAKE_MAX_SECONDS = 366 * 86400
 SIZE_UNITS = {
@@ -1010,6 +1012,18 @@ def write_file(path, text, mode=0o644):
 
 
 # ------------------------------------------------------------------ per-program steps
+def fail2ban_setup(log):
+    """On Ubuntu 22.04 the sshd jail reads /var/log/auth.log; without that file (no rsyslog) fail2ban does not start.
+    Then it reads the systemd journal instead, as it does by default on 24.04. The file stays on removal, like apt's."""
+    if os.path.exists(AUTH_LOG) or os.path.exists(FAIL2BAN_JAIL):
+        return
+    apt_install(["python3-systemd"], log)
+    write_file(FAIL2BAN_JAIL, "# Gabo Ubuntu Server Admin: there is no " + AUTH_LOG + ", so read the journal\n"
+               "[sshd]\nbackend = systemd\n")
+    log.append("{} written; fail2ban reads the systemd journal.".format(FAIL2BAN_JAIL))
+    run(["/usr/bin/systemctl", "restart", "fail2ban.service"], timeout=120)
+
+
 def samba_setup(password, log):
     if len(password) < 8:
         raise ValueError("The share password must be at least 8 characters.")
@@ -1091,6 +1105,8 @@ def install_app(app_id, options):
         apt_install(app["packages"], log)
         if app.get("password"):
             samba_setup(str(options.get("password", "")), log)
+        if app_id == "fail2ban":
+            fail2ban_setup(log)
         firewall_lan(app_id, app.get("lan_ports"), True)
         return "\n".join(log)[-12000:]
     docker = ensure_docker(log)
