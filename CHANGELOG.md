@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+## 0.2.1 – 2026-12-04
+
 - The setup wizard is set up for the home network and asks fewer questions: no more questions about where it is
   reachable from or HTTPS. It listens on every address and you open it from a browser at `http://SERVER_IP:28100/`.
   If `ufw` or `firewalld` is on, the port is opened for the local network only, without asking.
