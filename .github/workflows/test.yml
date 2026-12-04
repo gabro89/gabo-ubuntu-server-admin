@@ -9,7 +9,7 @@ jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Python syntax and unit tests
         run: |
           python3 -m py_compile server.py admin_helper.py
@@ -27,7 +27,7 @@ jobs:
       BASE: http://127.0.0.1:28100
       PW: a long ci test password
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install from the clone (non-interactive wizard)
         run: sudo GSA_PASSWORD="$PW" bash install.sh --yes --lang en --port 28100 --no-https
       - name: Service, helper and sudo rule are in place
