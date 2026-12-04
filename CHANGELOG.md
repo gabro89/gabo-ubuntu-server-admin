@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+## 0.12.0 – 2026-12-04
+
 - **Fix for Ubuntu 22.04:** the panel could not do anything that needs root there (the lists stayed empty with an
   error), because on systemd 249 three of the service's sandbox options also block sudo. The installer now checks this
   and leaves those options out where they would. Servers that are already installed are fixed by the next update.
