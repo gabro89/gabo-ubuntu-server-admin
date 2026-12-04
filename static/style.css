@@ -231,8 +231,14 @@ tr.failed td:first-child { box-shadow: inset 3px 0 0 var(--red); }
 .log-output.no-source .log-source { display: none; }
 
 /* menu */
-.tabs { display: flex; gap: 6px; margin: -12px 0 18px; border-bottom: 1px solid var(--line); }
-.tab { margin-bottom: -1px; padding: 10px 16px; border-bottom: 2px solid transparent; color: var(--muted); font-weight: 650; text-decoration: none; }
+/* the line is a shadow, not a border, so the active tab's underline covers it inside the scroll box */
+.tabs { display: flex; gap: 4px; margin: -12px 0 18px; box-shadow: inset 0 -1px var(--line); overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
+.tab { display: inline-flex; flex: none; align-items: center; gap: 7px; padding: 10px 14px; border-bottom: 2px solid transparent;
+  color: var(--muted); font-weight: 650; text-decoration: none; white-space: nowrap; }
+.tab-count { min-width: 20px; padding: 1px 6px; border-radius: 999px; background: var(--red); color: #2b0d11; font-size: 0.75rem; line-height: 1.4; text-align: center; }
+#overview-alert { flex-direction: column; align-items: flex-start; gap: 4px; }
+#overview-alert { margin: 0 0 18px; }
+#overview-alert a { color: var(--text); font-weight: 650; }
 .tab:hover { color: var(--text); }
 .tab.active { border-bottom-color: var(--blue); color: var(--text); }
 

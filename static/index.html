@@ -38,11 +38,15 @@
 
     <div id="dashboard" class="hidden">
       <nav class="tabs" data-i18n-title="nav_label">
-        <a class="tab active" href="#server" data-view="server" data-i18n="nav_server">Server</a>
-        <a class="tab" href="#apps" data-view="apps" data-i18n="nav_apps">Recommended programs</a>
+        <a class="tab active" href="#overview" data-view="overview"><span data-i18n="nav_overview">Overview</span><span class="tab-count hidden"></span></a>
+        <a class="tab" href="#services" data-view="services"><span data-i18n="nav_services">Services</span><span class="tab-count hidden"></span></a>
+        <a class="tab" href="#timers" data-view="timers"><span data-i18n="nav_timers">Timers</span><span class="tab-count hidden"></span></a>
+        <a class="tab" href="#containers" data-view="containers"><span data-i18n="nav_containers">Containers</span><span class="tab-count hidden"></span></a>
+        <a class="tab" href="#ports" data-view="ports"><span data-i18n="nav_ports">Ports</span><span class="tab-count hidden"></span></a>
+        <a class="tab" href="#apps" data-view="apps"><span data-i18n="nav_apps">Recommended programs</span><span class="tab-count hidden"></span></a>
       </nav>
 
-      <div id="view-server">
+      <div id="view-overview">
       <section class="welcome">
         <div>
           <p class="eyebrow" data-i18n="connected_host">CONNECTED HOST</p>
@@ -55,6 +59,8 @@
         </div>
       </section>
 
+      <div id="overview-alert" class="alert hidden" role="status"></div>
+
       <section class="card" id="system-card">
         <div class="section-heading">
           <div>
@@ -65,84 +71,6 @@
         <div id="sys-tiles" class="tiles"><p class="muted" data-i18n="loading_status">Loading system status…</p></div>
         <h3 class="subheading" data-i18n="sys_disks">Disks</h3>
         <div id="sys-disks" class="disks"></div>
-      </section>
-
-      <section class="card">
-        <div class="section-heading">
-          <div>
-            <p class="eyebrow">SYSTEMD</p>
-            <h2 data-i18n="services_title">Services</h2>
-            <p class="muted" data-i18n="services_hint">Services marked “Enabled” are configured to start at boot.</p>
-          </div>
-          <button id="refresh-services" class="button secondary" type="button" data-i18n="refresh">Refresh</button>
-        </div>
-        <div id="failed-alert" class="alert hidden" role="status"></div>
-        <div class="svc-toolbar">
-          <input id="svc-search" type="search" autocomplete="off" data-i18n-placeholder="svc_search_ph" placeholder="Search by name or description…">
-          <div id="svc-filters" class="chips" role="group"></div>
-        </div>
-        <div id="services"><p class="muted" data-i18n="loading_services">Loading services…</p></div>
-      </section>
-
-      <section class="card">
-        <div class="section-heading">
-          <div>
-            <p class="eyebrow" data-i18n="tm_eyebrow">SCHEDULED TASKS</p>
-            <h2 data-i18n="tm_title">Timers</h2>
-            <p class="muted" data-i18n="tm_hint">Tasks systemd runs on a schedule, like backups and cleanups.</p>
-          </div>
-          <button id="refresh-timers" class="button secondary" type="button" data-i18n="refresh">Refresh</button>
-        </div>
-        <div id="timers"><p class="muted" data-i18n="tm_loading">Loading timers…</p></div>
-      </section>
-
-      <dialog id="log-dialog" class="log-dialog">
-        <div class="log-body">
-        <div class="section-heading">
-          <div><p class="eyebrow" data-i18n="logs_eyebrow">LOG</p><h2 id="log-title"></h2></div>
-          <div class="actions">
-            <button id="log-refresh" class="button secondary tiny" type="button" data-i18n="refresh">Refresh</button>
-            <button id="log-close" class="button secondary tiny" type="button" data-i18n="close">Close</button>
-          </div>
-        </div>
-        <p class="muted" data-i18n="logs_hint">The last 200 lines of the log, newest at the top.</p>
-        <div id="log-output" class="output log-output" role="log"></div>
-        </div>
-      </dialog>
-
-      <dialog id="confirm-dialog" class="log-dialog confirm-dialog">
-        <form method="dialog" class="log-body">
-          <h2 id="confirm-title"></h2>
-          <div id="confirm-body"></div>
-          <div class="actions">
-            <button class="button secondary" value="cancel" data-i18n="cancel">Cancel</button>
-            <button id="confirm-ok" class="button danger" value="ok">OK</button>
-          </div>
-        </form>
-      </dialog>
-
-      <section class="card hidden" id="containers-card">
-        <div class="section-heading">
-          <div>
-            <p class="eyebrow" data-i18n="ct_eyebrow">DOCKER</p>
-            <h2 data-i18n="ct_title">Containers</h2>
-            <p class="muted" id="ct-summary"></p>
-          </div>
-          <button id="refresh-containers" class="button secondary" type="button" data-i18n="refresh">Refresh</button>
-        </div>
-        <div id="containers"></div>
-      </section>
-
-      <section class="card">
-        <div class="section-heading">
-          <div>
-            <p class="eyebrow" data-i18n="ports_eyebrow">NETWORK</p>
-            <h2 data-i18n="ports_title">Ports</h2>
-            <p class="muted" data-i18n="ports_hint">Which program accepts connections on which TCP port. Web pages can be opened from here.</p>
-          </div>
-          <button id="refresh-ports" class="button secondary" type="button" data-i18n="refresh">Refresh</button>
-        </div>
-        <div id="ports"><p class="muted" data-i18n="loading_ports">Loading ports…</p></div>
       </section>
 
       <section class="grid">
@@ -170,7 +98,67 @@
           </div>
         </article>
       </section>
+      </div>
 
+      <div id="view-services" class="hidden">
+      <section class="card">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">SYSTEMD</p>
+            <h2 data-i18n="services_title">Services</h2>
+            <p class="muted" data-i18n="services_hint">Services marked “Enabled” are configured to start at boot.</p>
+          </div>
+          <button id="refresh-services" class="button secondary" type="button" data-i18n="refresh">Refresh</button>
+        </div>
+        <div id="failed-alert" class="alert hidden" role="status"></div>
+        <div class="svc-toolbar">
+          <input id="svc-search" type="search" autocomplete="off" data-i18n-placeholder="svc_search_ph" placeholder="Search by name or description…">
+          <div id="svc-filters" class="chips" role="group"></div>
+        </div>
+        <div id="service-list"><p class="muted" data-i18n="loading_services">Loading services…</p></div>
+      </section>
+      </div>
+
+      <div id="view-timers" class="hidden">
+      <section class="card">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow" data-i18n="tm_eyebrow">SCHEDULED TASKS</p>
+            <h2 data-i18n="tm_title">Timers</h2>
+            <p class="muted" data-i18n="tm_hint">Tasks systemd runs on a schedule, like backups and cleanups.</p>
+          </div>
+          <button id="refresh-timers" class="button secondary" type="button" data-i18n="refresh">Refresh</button>
+        </div>
+        <div id="timer-list"><p class="muted" data-i18n="tm_loading">Loading timers…</p></div>
+      </section>
+      </div>
+
+      <div id="view-containers" class="hidden">
+      <section class="card" id="containers-card">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow" data-i18n="ct_eyebrow">DOCKER</p>
+            <h2 data-i18n="ct_title">Containers</h2>
+            <p class="muted" id="ct-summary"></p>
+          </div>
+          <button id="refresh-containers" class="button secondary" type="button" data-i18n="refresh">Refresh</button>
+        </div>
+        <div id="container-list"></div>
+      </section>
+      </div>
+
+      <div id="view-ports" class="hidden">
+      <section class="card">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow" data-i18n="ports_eyebrow">NETWORK</p>
+            <h2 data-i18n="ports_title">Ports</h2>
+            <p class="muted" data-i18n="ports_hint">Which program accepts connections on which TCP port. Web pages can be opened from here.</p>
+          </div>
+          <button id="refresh-ports" class="button secondary" type="button" data-i18n="refresh">Refresh</button>
+        </div>
+        <div id="port-list"><p class="muted" data-i18n="loading_ports">Loading ports…</p></div>
+      </section>
       </div>
 
       <div id="view-apps" class="hidden">
@@ -186,6 +174,32 @@
           <div id="app-list"></div>
         </section>
       </div>
+
+      <!-- outside the views: a dialog inside a hidden view would not show -->
+      <dialog id="log-dialog" class="log-dialog">
+        <div class="log-body">
+        <div class="section-heading">
+          <div><p class="eyebrow" data-i18n="logs_eyebrow">LOG</p><h2 id="log-title"></h2></div>
+          <div class="actions">
+            <button id="log-refresh" class="button secondary tiny" type="button" data-i18n="refresh">Refresh</button>
+            <button id="log-close" class="button secondary tiny" type="button" data-i18n="close">Close</button>
+          </div>
+        </div>
+        <p class="muted" data-i18n="logs_hint">The last 200 lines of the log, newest at the top.</p>
+        <div id="log-output" class="output log-output" role="log"></div>
+        </div>
+      </dialog>
+
+      <dialog id="confirm-dialog" class="log-dialog confirm-dialog">
+        <form method="dialog" class="log-body">
+          <h2 id="confirm-title"></h2>
+          <div id="confirm-body"></div>
+          <div class="actions">
+            <button class="button secondary" value="cancel" data-i18n="cancel">Cancel</button>
+            <button id="confirm-ok" class="button danger" value="ok">OK</button>
+          </div>
+        </form>
+      </dialog>
 
       <section id="job-card" class="card hidden" aria-live="polite">
         <div class="section-heading">

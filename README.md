@@ -94,12 +94,15 @@ Commands that need root ask for sudo by themselves. Settings are stored in `/etc
 
 ## Features
 
+- The page has tabs: **Overview** (server, warnings, system status, updates), **Services**, **Timers**,
+  **Containers** (only with Docker), **Ports** and **Recommended programs**. A red number on a tab counts what
+  failed there, and the overview lists those failures with a link.
 - **Recommended programs** page: Jellyfin, Samba share, Syncthing, Tailscale, AdGuard Home, Uptime Kuma,
   Vaultwarden and Fail2ban, installed with one click (Ubuntu packages or Docker containers with their data in
   `/srv/gabo-apps`), with their web page, status and an uninstall button that keeps the data.
-- **System status** card: CPU use and load, memory, swap, uptime, temperature, and how full each disk is
+- **System status**: CPU use and load, memory, swap, uptime, temperature, and how full each disk is
   (yellow above 80 %, red above 90 %). It refreshes every 10 seconds while the page is open.
-- **Docker containers** (shown when Docker is installed): state and health, CPU and memory, published ports with
+- **Docker containers** (the tab shows when Docker is installed): state and health, CPU and memory, published ports with
   links, restart policy, grouped by Compose project. Start, stop, restart, update (Compose containers), delete, and
   the container's log.
 - **Ports**: which program listens on which TCP port, whether it can be reached from the network or only on the

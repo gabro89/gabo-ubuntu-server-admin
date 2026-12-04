@@ -180,7 +180,8 @@ function matchesSearch(service) {
 }
 
 function renderServices() {
-  const container = $("#services");
+  renderTabs();
+  const container = $("#service-list");
   renderFailedAlert();
   if (state.servicesError) {
     $("#svc-filters").replaceChildren();
@@ -542,7 +543,8 @@ function timeCell(seconds, emptyKey) {
 const timerOrder = (timers) => [...timers].sort((a, b) => (timerFailed(b) - timerFailed(a)) || ((a.next || Infinity) - (b.next || Infinity)));
 
 function renderTimers() {
-  const target = $("#timers");
+  renderTabs();
+  const target = $("#timer-list");
   if (state.timersError) {
     target.innerHTML = `<p class="error">${escapeHtml(state.timersError)}</p>`;
     return;
@@ -792,7 +794,7 @@ function reachText(port) {
 }
 
 function renderPorts() {
-  const container = $("#ports");
+  const container = $("#port-list");
   if (state.portsError) {
     container.innerHTML = `<p class="error">${escapeHtml(state.portsError)}</p>`;
     return;
@@ -859,15 +861,22 @@ function containerState(item) {
 function renderContainers() {
   const card = $("#containers-card");
   const answer = state.containers;
-  const target = $("#containers");
-  // without Docker on the server the card is not shown at all
-  card.classList.toggle("hidden", !state.containersError && (!answer || !answer.available));
+  const target = $("#container-list");
+  renderTabs();
   $("#ct-summary").textContent = "";
   if (state.containersError) {
     target.innerHTML = `<p class="error">${escapeHtml(state.containersError)}</p>`;
     return;
   }
-  if (!answer || !answer.available) return;
+  if (!answer) {
+    target.innerHTML = `<p class="muted">${escapeHtml(t("ct_loading"))}</p>`;
+    return;
+  }
+  // without Docker on the server its tab is hidden; this shows only when the address is typed in
+  if (!answer.available) {
+    target.innerHTML = `<p class="muted">${escapeHtml(t("ct_unavailable"))}</p>`;
+    return;
+  }
   if (!answer.running) {
     target.innerHTML = `<p class="error">${escapeHtml(t("ct_not_running"))}</p>`;
     return;
@@ -989,11 +998,53 @@ async function runContainerAction(action, name) {
 }
 
 /* ------------------------------------------------------------------ views (menu) */
-const VIEWS = ["server", "apps"];
+/* the hash names must not be element ids, or the browser scrolls past the menu to that element */
+const VIEWS = ["overview", "services", "timers", "containers", "ports", "apps"];
+
+const dockerMissing = () => !state.containersError && state.containers && !state.containers.available;
 
 function currentView() {
   const name = window.location.hash.replace("#", "");
-  return VIEWS.includes(name) ? name : "server";
+  if (name === "containers" && dockerMissing()) return "overview";
+  return VIEWS.includes(name) ? name : "overview";   // "#server" of older versions lands here too
+}
+
+const failedServices = () => (state.services || []).filter((service) => service.active === "failed");
+const failedTimers = () => (state.timers || []).filter(timerFailed);
+const failedContainers = () => ((state.containers && state.containers.containers) || []).filter(containerFailed);
+
+/* red counts on the tabs, the Containers tab only with Docker, and the warning on the overview */
+function renderTabs() {
+  const counts = { services: failedServices().length, timers: failedTimers().length, containers: failedContainers().length };
+  for (const tab of document.querySelectorAll(".tab")) {
+    const count = counts[tab.dataset.view] || 0;
+    const badge = tab.querySelector(".tab-count");
+    badge.classList.toggle("hidden", !count);
+    badge.textContent = count ? String(count) : "";
+    badge.title = count ? t("tab_failed", count) : "";
+  }
+  $('.tab[data-view="containers"]').classList.toggle("hidden", Boolean(dockerMissing()));
+  if (window.location.hash === "#containers" && dockerMissing()) showView();
+  renderOverviewAlert(counts);
+}
+
+function renderOverviewAlert(counts) {
+  const alert = $("#overview-alert");
+  const lines = [
+    ["services", counts.services && t("ov_failed_services", counts.services)],
+    ["timers", counts.timers && t("ov_failed_timers", counts.timers)],
+    ["containers", counts.containers && t("ov_failed_containers", counts.containers)],
+  ].filter(([, text]) => text);
+  alert.classList.toggle("hidden", !lines.length);
+  alert.replaceChildren(...lines.map(([view, text]) => {
+    const line = document.createElement("span");
+    line.textContent = `⚠ ${text} `;
+    const link = document.createElement("a");
+    link.href = `#${view}`;
+    link.textContent = t("ov_show");
+    line.append(link);
+    return line;
+  }));
 }
 
 function showView() {

@@ -4,6 +4,14 @@
 
 ## Unreleased
 
+- The page is split into tabs: **Overview** (server, restart and shut down, system status, updates), **Services**,
+  **Timers**, **Containers**, **Ports** and **Recommended programs**. Each tab has its own address (`#services`,
+  `#ports`…), so it can be bookmarked; the old `#server` address opens the overview.
+- A red number on the Services, Timers and Containers tabs counts the failed services, failed timer runs and
+  containers that stopped with an error; the overview lists them, each with a link to its tab.
+- The Containers tab is hidden when Docker is not installed.
+- On a narrow screen the tabs scroll sideways.
+
 ## 0.8.0 – 2026-12-04
 
 - **Timers** card: the scheduled tasks of systemd (backups, cleanups, certificate renewals…) with their schedule,
