@@ -42,6 +42,24 @@ branch() {
   [ -n "$b" ] && [ "$b" != HEAD ] && echo "$b" || echo main
 }
 
+# Updates go to the newest release (a vX.Y.Z tag that release.sh made after the tests), not to whatever is on the
+# branch: a commit pushed to GitHub reaches the servers only once it is released.
+fetch_origin() {
+  git -C "$DIR" fetch -q --tags --force origin || die "Nem érhető el a GitHub." "GitHub is not reachable."
+}
+latest_tag() {
+  git -C "$DIR" tag -l 'v[0-9]*' --sort=-v:refname | grep -v -- '-' | head -n 1 || true
+}
+# "same", "older" (the target is newer: update) or "newer" (the installed code is ahead of the target, e.g. a
+# development checkout: never go back)
+compare_to() {
+  local head target; head="$(git -C "$DIR" rev-parse HEAD)"; target="$(git -C "$DIR" rev-parse "$1^{commit}")"
+  if [ "$head" = "$target" ]; then echo same
+  elif git -C "$DIR" merge-base --is-ancestor "$head" "$target"; then echo older
+  else echo newer
+  fi
+}
+
 case "$CMD" in
   version|-v|--version)
     printf 'Gabo Ubuntu Server Admin v%s\n' "$(version)"
@@ -76,41 +94,64 @@ case "$CMD" in
 
   check)
     need_root "$@"
-    br="$(branch)"
-    git -C "$DIR" fetch -q origin "$br" || die "Nem érhető el a GitHub." "GitHub is not reachable."
-    cur="$(version)"; new="$(git -C "$DIR" show "origin/$br:VERSION" 2>/dev/null || echo '?')"
-    if [ "$(git -C "$DIR" rev-parse HEAD)" = "$(git -C "$DIR" rev-parse "origin/$br")" ]; then
-      ok "Naprakész (v$cur)." "Up to date (v$cur)."
-    else
-      say "Telepítve: v$cur   Elérhető: v$new" "Installed: v$cur   Available: v$new"
-      git -C "$DIR" log --oneline --no-decorate "HEAD..origin/$br" | head -n 20
-      say "Frissítés: sudo gabo-server-admin update" "Update with: sudo gabo-server-admin update"
-    fi
+    fetch_origin
+    tag="$(latest_tag)"; cur="$(version)"
+    [ -n "$tag" ] || die "Nem található kiadás a GitHubon." "No release was found on GitHub."
+    case "$(compare_to "$tag")" in
+      same)  ok "Naprakész (v$cur)." "Up to date (v$cur)." ;;
+      newer) ok "Naprakész (v$cur, újabb a legutóbbi kiadásnál: $tag)." "Up to date (v$cur, newer than the latest release, $tag)." ;;
+      older)
+        say "Telepítve: v$cur   Elérhető: ${tag#v}" "Installed: v$cur   Available: ${tag#v}"
+        git -C "$DIR" log --oneline --no-decorate "HEAD..$tag" | head -n 20
+        say "Frissítés: sudo gabo-server-admin update" "Update with: sudo gabo-server-admin update" ;;
+    esac
     ;;
 
   update|upgrade)
     need_root "$@"
-    force=0; [ "${1:-}" = "--force" ] && force=1
-    br="$(branch)"
+    force=0 follow_branch=0
+    for arg in "$@"; do
+      case "$arg" in
+        --force) force=1 ;;
+        --main|--branch) follow_branch=1 ;;   # the newest commit of the branch, released or not (for testing)
+        *) die "Ismeretlen kapcsoló: $arg" "Unknown option: $arg" ;;
+      esac
+    done
     cur="$(version)"; old_rev="$(git -C "$DIR" rev-parse HEAD)"
     say "Frissítések keresése…" "Checking for updates…"
-    git -C "$DIR" fetch -q origin "$br" || die "Nem érhető el a GitHub." "GitHub is not reachable."
-    new_rev="$(git -C "$DIR" rev-parse "origin/$br")"
-    if [ "$old_rev" = "$new_rev" ] && [ "$force" = 0 ]; then
-      ok "Már a legújabb verzió fut (v$cur)." "Already on the latest version (v$cur)."
-      exit 0
+    fetch_origin
+    if [ "$follow_branch" = 1 ]; then
+      target="origin/$(branch)"
+    else
+      target="$(latest_tag)"
+      [ -n "$target" ] || die "Nem található kiadás a GitHubon." "No release was found on GitHub."
     fi
-    if [ -n "$(git -C "$DIR" status --porcelain)" ]; then
-      git -C "$DIR" -c user.name=gabo-server-admin -c user.email=root@localhost \
-        stash push -q --include-untracked -m "gabo-server-admin update $(date '+%F %T')" || true
-      warn "Helyi módosítások félretéve (git stash list)." "Local changes were stashed (git stash list)."
+    new_rev="$(git -C "$DIR" rev-parse "$target^{commit}")"
+    relation="$(compare_to "$target")"
+    [ "$follow_branch" = 1 ] && [ "$relation" = newer ] && relation=older   # asked for the branch: take it as it is
+    if [ "$relation" != older ]; then
+      if [ "$force" = 0 ]; then
+        if [ "$relation" = newer ]; then
+          ok "Már a legújabb verzió fut (v$cur, újabb a legutóbbi kiadásnál: $target)." \
+             "Already on the latest version (v$cur, newer than the latest release, $target)."
+        else
+          ok "Már a legújabb verzió fut (v$cur)." "Already on the latest version (v$cur)."
+        fi
+        exit 0
+      fi
+      new_rev="$old_rev"   # --force: install the current code again, never an older release
     fi
-    git -C "$DIR" reset -q --hard "origin/$br"
-    new="$(version)"
     if [ "$old_rev" != "$new_rev" ]; then
+      if [ -n "$(git -C "$DIR" status --porcelain)" ]; then
+        git -C "$DIR" -c user.name=gabo-server-admin -c user.email=root@localhost \
+          stash push -q --include-untracked -m "gabo-server-admin update $(date '+%F %T')" || true
+        warn "Helyi módosítások félretéve (git stash list)." "Local changes were stashed (git stash list)."
+      fi
+      git -C "$DIR" reset -q --hard "$new_rev"
       say "Változások:" "Changes:"
       git -C "$DIR" log --oneline --no-decorate "$old_rev..$new_rev" 2>/dev/null | head -n 30 | sed 's/^/   /' || true
     fi
+    new="$(version)"
     bash "$DIR/install.sh" --apply
     ok "Frissítve: v$cur → v$new" "Updated: v$cur → v$new"
     ;;
@@ -176,8 +217,9 @@ case "$CMD" in
     printf '  %s%-22s%s %s\n' \
       "$C" "status" "$N" "$(m 'fut-e, verzió, elérési cím' 'running?, version, address')" \
       "$C" "version" "$N" "$(m 'telepített verzió' 'installed version')" \
-      "$C" "check" "$N" "$(m 'van-e új verzió a GitHubon' 'is there a new version on GitHub')" \
-      "$C" "update [--force]" "$N" "$(m 'frissítés a legújabb verzióra és újraindítás' 'update to the latest version and restart')" \
+      "$C" "check" "$N" "$(m 'van-e új kiadás a GitHubon' 'is there a new release on GitHub')" \
+      "$C" "update [--force]" "$N" "$(m 'frissítés a legújabb kiadásra és újraindítás' 'update to the latest release and restart')" \
+      "$C" "update --main" "$N" "$(m 'a még ki nem adott legújabb kód (teszteléshez)' 'the newest unreleased code (for testing)')" \
       "$C" "config" "$N" "$(m 'a telepítő varázsló újra (port, jelszó, frissítések)' 'run the setup wizard again (port, password, updates)')" \
       "$C" "password" "$N" "$(m 'jelszó módosítása' 'change the password')" \
       "$C" "restart | start | stop" "$N" "$(m 'szolgáltatás kezelése' 'control the service')" \

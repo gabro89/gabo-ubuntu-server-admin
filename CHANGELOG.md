@@ -4,6 +4,15 @@
 
 ## Unreleased
 
+- **Updates go to the newest release**, not to the newest commit: `gabo-server-admin update`, the nightly automatic
+  update and **Update now** in the UI all install the latest `vX.Y.Z` tag, and never go back to an older one. Code that
+  is pushed but not released no longer reaches the servers. `gabo-server-admin update --main` still installs the newest
+  unreleased code for testing; `gabo-server-admin check` compares with the latest release. A new install with
+  `curl … | sudo bash` also starts from the latest release (unless `GSA_BRANCH` is given).
+- For development: `dev/preview.py` shows the page with sample data (no server or root needed), and `dev/smoke.py`
+  opens every view in a headless browser. CI now runs it, checks the translations (`tests/check_i18n.js`), and tests
+  the installation on both Ubuntu 22.04 and 24.04.
+
 ## 0.11.0 – 2026-12-04
 
 - **Switching on remotely** card on the overview. **Wake-on-LAN**: lists the network cards with their MAC and IP

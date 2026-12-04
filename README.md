@@ -67,7 +67,9 @@ Running `sudo gabo-server-admin config` later sets it back to the home network u
 sudo gabo-server-admin update
 ```
 
-This pulls the latest version from GitHub, prints what changed and restarts the service with your settings.
+This goes to the newest **release** on GitHub (the latest `vX.Y.Z` tag), prints what changed and restarts the service
+with your settings. Code that is on GitHub but not released yet is not installed, and an update never goes back to an
+older release. To try the newest unreleased code anyway: `sudo gabo-server-admin update --main`.
 When a newer version is available, a green **"New version"** badge appears in the top bar, and the
 *Application update* card offers **Update now**: the server runs the same command and the page reloads by itself.
 
@@ -82,7 +84,7 @@ outside the web service. The log is in `/var/log/gabo-server-admin-update.log`.
 | `sudo gabo-server-admin status` | is it running, version, address |
 | `gabo-server-admin version` | installed version |
 | `sudo gabo-server-admin check` | is there a new version on GitHub |
-| `sudo gabo-server-admin update` | update to the latest version and restart |
+| `sudo gabo-server-admin update` | update to the latest release and restart (`--main`: the newest unreleased code) |
 | `sudo gabo-server-admin config` | run the setup wizard again (port, password, updates) |
 | `sudo gabo-server-admin password` | change the password |
 | `sudo gabo-server-admin restart` | restart the service (`start` and `stop` also work) |
@@ -158,8 +160,19 @@ Python 3 and Node.js are needed only to run the local checks.
 python3 -m unittest discover -s tests -v
 python3 -m py_compile server.py admin_helper.py packages.py sysinfo.py
 for f in static/*.js; do node --check "$f"; done
+node tests/check_i18n.js       # both languages have the same keys, and every key the page uses exists
 for f in *.sh; do bash -n "$f"; done
 ```
+
+To look at the page with sample data, without a server or root:
+
+```bash
+python3 dev/preview.py         # then open http://127.0.0.1:8000/?lang=en
+python3 dev/smoke.py           # opens every view in headless Chrome/Edge and fails on a script error (CI runs it)
+```
+
+The address parameters (language, Wake-on-LAN state, which dialog to open…) are listed at the top of `dev/mock.js`.
+When the API answers change, update the sample data there too.
 
 To run the web app locally:
 
@@ -181,7 +194,8 @@ check sign-in, layout, translations and API error handling.
    ```
    It runs the checks and tests, updates `VERSION` and `CHANGELOG.md`, commits, creates the `vX.Y.Z` tag and pushes everything.
    GitHub Actions then creates the release page under *Releases*.
-3. Servers show the update badge within a day (*Check for updates* shows it right away).
+3. Servers show the update badge within a day (*Check for updates* shows it right away). Only released versions reach
+   the servers, so pushing to `main` alone changes nothing there.
 
 ## Files
 
@@ -196,6 +210,8 @@ check sign-in, layout, translations and API error handling.
 | `gabo-server-admin.sh` | the `gabo-server-admin` management command (update, status, config…) |
 | `VERSION`, `CHANGELOG.md` | version number and change history |
 | `release.sh` | releases a new version (developer tool) |
+| `tests/` | unit tests, and `check_i18n.js` for the translations |
+| `dev/` | `preview.py` and `mock.js`: the page with sample data; `smoke.py`: every view in a headless browser |
 
 ## License
 

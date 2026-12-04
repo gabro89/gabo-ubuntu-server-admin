@@ -12,17 +12,25 @@ jobs:
       - uses: actions/checkout@v5
       - name: Python syntax and unit tests
         run: |
-          python3 -m py_compile server.py admin_helper.py packages.py sysinfo.py
+          python3 -m py_compile server.py admin_helper.py packages.py sysinfo.py dev/*.py
           python3 -m unittest discover -s tests -v
-      - name: JavaScript syntax
-        run: for f in static/*.js; do node --check "$f"; done
+      - name: JavaScript syntax and translations
+        run: |
+          for f in static/*.js dev/*.js tests/*.js; do node --check "$f"; done
+          node tests/check_i18n.js
+      - name: The page in a browser (sample data, every view)
+        run: python3 dev/smoke.py
       - name: Shell syntax + shellcheck
         run: |
           for f in *.sh; do bash -n "$f"; done
           shellcheck -S error *.sh
 
   install:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
     env:
       BASE: http://127.0.0.1:28100
       PW: a long ci test password

@@ -283,6 +283,11 @@ prepare_source() {
   else
     info "Letöltés: $origin" "Downloading: $origin"
     git clone -q --branch "$BRANCH" "$origin" "$tmp" || die "Nem sikerült letölteni: $origin" "Download failed: $origin"
+    # the newest release, like "gabo-server-admin update", unless a branch was asked for (GSA_BRANCH)
+    if [ -z "${GSA_BRANCH:-}" ]; then
+      local tag; tag="$(git -C "$tmp" tag -l 'v[0-9]*' --sort=-v:refname | grep -v -- '-' | head -n 1 || true)"
+      [ -z "$tag" ] || git -C "$tmp" reset -q --hard "$tag"
+    fi
   fi
   if [ -e "$DEST" ]; then
     if [ -d "$DEST/.git" ]; then

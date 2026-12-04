@@ -99,7 +99,10 @@ if [ -n "$PY" ]; then
   step "Running the tests…"
   "$PY" -m unittest discover -s tests -q || die "The tests failed."
 fi
-if command -v node >/dev/null 2>&1; then for f in static/*.js; do node --check "$f" || die "$f has a syntax error."; done; fi
+if command -v node >/dev/null 2>&1; then
+  for f in static/*.js dev/*.js tests/*.js; do node --check "$f" || die "$f has a syntax error."; done
+  node tests/check_i18n.js >/dev/null || die "The translations do not match (node tests/check_i18n.js)."
+fi
 for f in *.sh; do bash -n "$f" || die "$f has a syntax error."; done
 
 # ------------------------------------------------------------------ write, commit, tag, push
