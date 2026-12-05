@@ -688,7 +688,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == "/api/app":
             action = str(data.get("action", ""))
             app_id = str(data.get("id", ""))
-            if action not in ("install", "remove"):
+            if action not in ("install", "remove", "rebind"):
                 raise ApiError(400, "unsupported_action", "Unsupported action.")
             if not APP_ID_RE.fullmatch(app_id):
                 raise ApiError(400, "invalid_app", "Unknown program.")

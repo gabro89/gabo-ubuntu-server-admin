@@ -1,6 +1,7 @@
 import re
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import admin_helper
 
@@ -23,19 +24,71 @@ class CatalogTests(unittest.TestCase):
             self.assertEqual(entry.group(1), app["kind"], app_id)
 
     def test_compose_files_fill_in(self):
-        values = {"media": "/srv/media", "hostname": "home", "uid": 1000, "gid": 1000}
+        binds = ["192.168.1.20", "127.0.0.1"]
         for app_id, app in admin_helper.APPS.items():
             if app["kind"] != "docker":
                 continue
+            values = {"media": "/srv/media", "hostname": "home", "uid": 1000, "gid": 1000,
+                      "ports": admin_helper.compose_ports(app.get("ports", []), binds)}
             text = app["compose"].format(**values)
             self.assertIn("container_name: " + app["container"], text, app_id)
             self.assertIn("restart: unless-stopped", text, app_id)
             self.assertNotIn("{", text, app_id)
+            if app.get("ports"):   # every port on exactly these addresses, never on all of them
+                self.assertEqual(admin_helper.bound_addresses(text), binds, app_id)
+                self.assertEqual(text.count('      - "'), len(app["ports"]) * len(binds), app_id)
+            else:
+                self.assertIn("network_mode: host", text, app_id)
 
     def test_unknown_programs_are_refused(self):
         for bad in ("", "nope", "../x", "Jellyfin", "a" * 41):
             with self.assertRaises(ValueError):
                 admin_helper.app_definition(bad)
+
+
+class AppAddressTests(unittest.TestCase):
+    ROUTES = [{"dst": "default", "gateway": "192.168.1.1", "dev": "enp3s0"}]
+    ADDRESSES = [
+        {"ifname": "lo", "addr_info": [{"local": "127.0.0.1"}]},
+        {"ifname": "enp3s0", "addr_info": [{"local": "192.168.1.20"}, {"local": "192.168.1.21"}]},
+        {"ifname": "docker0", "addr_info": [{"local": "172.17.0.1"}]},
+        {"ifname": "tailscale0", "addr_info": [{"local": "100.101.102.103"}]},
+    ]
+
+    def ip(self, routes, addresses):
+        return mock.patch.object(admin_helper, "ip_json", side_effect=lambda *args: routes if args[0] == "route" else addresses)
+
+    def test_the_home_network_address_of_the_default_route(self):
+        with self.ip(self.ROUTES, self.ADDRESSES), mock.patch.object(admin_helper, "tailscale_address", return_value=""):
+            self.assertEqual(admin_helper.app_binds(), ["192.168.1.20", "192.168.1.21", "127.0.0.1"])
+        with self.ip(self.ROUTES, self.ADDRESSES), \
+                mock.patch.object(admin_helper, "tailscale_address", return_value="100.101.102.103"):
+            self.assertEqual(admin_helper.app_binds(), ["192.168.1.20", "192.168.1.21", "100.101.102.103", "127.0.0.1"])
+
+    def test_a_public_address_is_never_used(self):
+        routes = [{"dst": "default", "dev": "eth0"}]
+        addresses = [{"ifname": "eth0", "addr_info": [{"local": "203.0.113.7"}]}]
+        with self.ip(routes, addresses), mock.patch.object(admin_helper, "tailscale_address", return_value=""):
+            binds = admin_helper.app_binds()
+        self.assertEqual(binds, ["127.0.0.1"])
+        self.assertIn("only through Tailscale", admin_helper.reach_text(binds))
+
+    def test_ports_and_addresses_in_compose_files(self):
+        lines = admin_helper.compose_ports([(8384, 8384, "tcp"), (21027, 21027, "udp")], ["192.168.1.20", "127.0.0.1"])
+        self.assertEqual(lines.splitlines(), [
+            '      - "192.168.1.20:8384:8384"', '      - "192.168.1.20:21027:21027/udp"',
+            '      - "127.0.0.1:8384:8384"', '      - "127.0.0.1:21027:21027/udp"',
+        ])
+        old = 'services:\n  a:\n    ports:\n      - "8096:8096"\n    volumes:\n      - ./config:/config\n'
+        self.assertEqual(admin_helper.bound_addresses(old), ["*"])
+
+    def test_when_the_ports_must_move(self):
+        wanted = ["192.168.1.20", "127.0.0.1"]
+        self.assertTrue(admin_helper.needs_rebind(["*"], wanted))                          # before 0.16
+        self.assertTrue(admin_helper.needs_rebind(["192.168.1.9", "127.0.0.1"], wanted))   # the address changed
+        self.assertFalse(admin_helper.needs_rebind(wanted, wanted))
+        # Tailscale stopped for a while: an address that is gone does no harm
+        self.assertFalse(admin_helper.needs_rebind(["192.168.1.20", "100.101.102.103", "127.0.0.1"], wanted))
 
 
 if __name__ == "__main__":

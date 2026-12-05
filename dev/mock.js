@@ -127,9 +127,10 @@
       : path.startsWith("/api/auto-updates-log") ? { log: MOCK_AU_LOG }
       : path.startsWith("/api/auto-updates") ? MOCK_AU
       : path.startsWith("/api/apps") ? {
-          jellyfin: { installed: true, running: true, folder: "/srv/gabo-apps/jellyfin" },
+          jellyfin: { installed: true, running: true, folder: "/srv/gabo-apps/jellyfin", binds: ["*"], rebind: true },
           syncthing: { installed: false, running: false, folder: "/srv/gabo-apps/syncthing" },
-          "uptime-kuma": { installed: false, running: false }, vaultwarden: { installed: false, running: false },
+          "uptime-kuma": { installed: true, running: true, folder: "/srv/gabo-apps/uptime-kuma", binds: ["192.168.1.20", "100.101.102.103"], rebind: false },
+          vaultwarden: { installed: false, running: false },
           adguardhome: { installed: false, running: false },
           samba: { installed: true, running: true, share: "\\\\homeserver\\share", user: "alex" },
           fail2ban: { installed: false, running: false },

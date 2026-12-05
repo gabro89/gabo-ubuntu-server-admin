@@ -5,10 +5,13 @@
 function portUrl(port) {
   if (!port.web || port.scope === "local") return "";
   let host = window.location.hostname;
-  if (port.scope === "specific") {
-    const reachable = port.addresses.find((address) => !address.startsWith("127.") && address !== "::1");
-    if (!reachable) return "";
-    host = reachable;
+  if (port.scope === "specific" && !port.addresses.includes(host)) {
+    /* the address the panel itself was opened on: through Tailscale (a 100.x address or a ….ts.net name) its
+       Tailscale address, otherwise the first one that other machines can reach */
+    const reachable = port.addresses.filter((address) => !address.startsWith("127.") && address !== "::1");
+    const tailscale = /^100\.|\.ts\.net$/.test(host);
+    host = reachable.find((address) => address.startsWith("100.") === tailscale) || reachable[0];
+    if (!host) return "";
   }
   if (host.includes(":") && !host.startsWith("[")) host = `[${host}]`;
   return `${port.web}://${host}:${port.port}/`;

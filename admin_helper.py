@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 """Root-owned command broker. Only fixed administrative operations are accepted."""
 
+import ipaddress
 import json
 import os
 import re
@@ -856,13 +857,14 @@ PANEL_ENV = "/etc/gabo-server-admin.env"
 APPS = {
     "jellyfin": {
         "kind": "docker", "container": "jellyfin", "dirs": ["config", "cache"], "media": True,
+        "ports": [(8096, 8096, "tcp")],
         "compose": """services:
   jellyfin:
     image: jellyfin/jellyfin:latest
     container_name: jellyfin
     restart: unless-stopped
     ports:
-      - "8096:8096"
+{ports}
     volumes:
       - ./config:/config
       - ./cache:/cache
@@ -871,6 +873,7 @@ APPS = {
     },
     "syncthing": {
         "kind": "docker", "container": "syncthing", "dirs": ["data"], "owned": True,
+        "ports": [(8384, 8384, "tcp"), (22000, 22000, "tcp"), (22000, 22000, "udp"), (21027, 21027, "udp")],
         "compose": """services:
   syncthing:
     image: syncthing/syncthing:latest
@@ -881,36 +884,33 @@ APPS = {
       - PUID={uid}
       - PGID={gid}
     ports:
-      - "8384:8384"
-      - "22000:22000/tcp"
-      - "22000:22000/udp"
-      - "21027:21027/udp"
+{ports}
     volumes:
       - ./data:/var/syncthing
 """,
     },
     "uptime-kuma": {
-        "kind": "docker", "container": "uptime-kuma", "dirs": ["data"],
+        "kind": "docker", "container": "uptime-kuma", "dirs": ["data"], "ports": [(3001, 3001, "tcp")],
         "compose": """services:
   uptime-kuma:
     image: louislam/uptime-kuma:1
     container_name: uptime-kuma
     restart: unless-stopped
     ports:
-      - "3001:3001"
+{ports}
     volumes:
       - ./data:/app/data
 """,
     },
     "vaultwarden": {
-        "kind": "docker", "container": "vaultwarden", "dirs": ["data"],
+        "kind": "docker", "container": "vaultwarden", "dirs": ["data"], "ports": [(8222, 80, "tcp")],
         "compose": """services:
   vaultwarden:
     image: vaultwarden/server:latest
     container_name: vaultwarden
     restart: unless-stopped
     ports:
-      - "8222:80"
+{ports}
     volumes:
       - ./data:/data
 """,
@@ -1020,6 +1020,114 @@ def write_file(path, text, mode=0o644):
     os.replace(temporary, path)
 
 
+# ------------------------------------------------------------------ where the Docker programs can be reached
+# Docker opens published ports past ufw, so a port on every address would be open to the internet on a server with a
+# public address. The programs listen only on the home network address, the Tailscale address and 127.0.0.1 (for
+# `tailscale serve` and the panel's own checks).
+NONLOCAL_BIND = "/proc/sys/net/ipv4/ip_nonlocal_bind"
+NONLOCAL_BIND_CONF = "/etc/sysctl.d/60-gabo-server-admin.conf"
+PUBLISHED_LINE_RE = re.compile(r'^\s*- "(?:(\d{1,3}(?:\.\d{1,3}){3}):)?\d+:\d+(?:/\w+)?"\s*$', re.M)
+
+
+def is_lan(address):
+    try:
+        ip = ipaddress.ip_address(address)
+    except ValueError:
+        return False
+    return ip.version == 4 and any(ip in ipaddress.ip_network(net) for net in LAN_NETS)
+
+
+def lan_addresses():
+    """The home network IPv4 addresses of the cards with a default route; none on a server with only a public one."""
+    devices = {route.get("dev") for route in ip_json("route", "show", "default")}
+    found = []
+    for item in ip_json("-4", "addr", "show"):
+        if item.get("ifname") not in devices:
+            continue
+        for info in item.get("addr_info") or []:
+            address = info.get("local", "")
+            if is_lan(address) and address not in found:
+                found.append(address)
+    return found
+
+
+def tailscale_address():
+    if not os.access("/usr/bin/tailscale", os.X_OK):
+        return ""
+    state = tailscale_state()
+    if state.get("state") != "Running":
+        return ""
+    return next((ip for ip in state.get("ips") or [] if "." in ip), "")
+
+
+def app_binds():
+    tailscale = tailscale_address()
+    return lan_addresses() + ([tailscale] if tailscale else []) + ["127.0.0.1"]
+
+
+def compose_ports(ports, binds):
+    """The lines of a compose `ports:` list: every port on every address."""
+    return "\n".join('      - "{}:{}:{}{}"'.format(address, host, inside, "/udp" if proto == "udp" else "")
+                     for address in binds for host, inside, proto in ports)
+
+
+def bound_addresses(compose_text):
+    """The addresses a compose.yaml publishes ports on; "*" for a port on every address (installed before 0.16)."""
+    found = []
+    for match in PUBLISHED_LINE_RE.finditer(compose_text):
+        address = match.group(1) or "*"
+        if address not in found:
+            found.append(address)
+    return found
+
+
+def needs_rebind(bound, wanted):
+    """An address that is gone does no harm (see allow_nonlocal_bind); a missing one or "every address" does."""
+    return "*" in bound or not set(wanted) <= set(bound)
+
+
+def reach_text(binds):
+    outside = [address for address in binds if address != "127.0.0.1"]
+    text = "Reachable at: {} and on the server itself; not from the internet.".format(", ".join(outside) or "-")
+    if not any(is_lan(address) for address in binds):
+        text += " No home network address was found, so from other machines only through Tailscale."
+    return text
+
+
+def allow_nonlocal_bind(log):
+    """At boot Docker may start the programs before the network or Tailscale has its address: with this the ports
+    can be opened on it anyway, and they work as soon as the address is there."""
+    if not os.path.exists(NONLOCAL_BIND_CONF):
+        write_file(NONLOCAL_BIND_CONF, "# Gabo Ubuntu Server Admin: Docker programs listen on the home network and "
+                   "Tailscale addresses,\n# which may come up after Docker at boot\nnet.ipv4.ip_nonlocal_bind = 1\n")
+        log.append("{}: net.ipv4.ip_nonlocal_bind = 1".format(NONLOCAL_BIND_CONF))
+    if read_sys(NONLOCAL_BIND) != "1":
+        with open(NONLOCAL_BIND, "w", encoding="utf-8") as handle:
+            handle.write("1")
+
+
+def app_compose(docker, app_id, app, binds):
+    """Writes the program's folder and compose.yaml; returns the folder and the `docker compose` command for it."""
+    folder = os.path.join(APPS_DIR, app_id)
+    os.makedirs(folder, exist_ok=True)
+    os.chmod(APPS_DIR, 0o755)
+    values = {"media": MEDIA_DIR, "hostname": os.uname().nodename, "uid": 0, "gid": 0,
+              "ports": compose_ports(app.get("ports", []), binds)}
+    if app.get("owned"):
+        user = main_user()
+        values.update(uid=user.pw_uid, gid=user.pw_gid)
+    for name in app.get("dirs", []):
+        path = os.path.join(folder, name)
+        os.makedirs(path, exist_ok=True)
+        if app.get("owned"):
+            os.chown(path, values["uid"], values["gid"])
+    if app.get("media"):
+        os.makedirs(MEDIA_DIR, exist_ok=True)
+    compose_file = os.path.join(folder, "compose.yaml")
+    write_file(compose_file, app["compose"].format(**values))
+    return folder, compose_command(docker) + ["-p", app_id, "--project-directory", folder, "-f", compose_file]
+
+
 # ------------------------------------------------------------------ per-program steps
 def fail2ban_setup(log):
     """On Ubuntu 22.04 the sshd jail reads /var/log/auth.log; without that file (no rsyslog) fail2ban does not start.
@@ -1123,23 +1231,11 @@ def install_app(app_id, options):
         firewall_lan(app_id, app.get("lan_ports"), True)
         return "\n".join(log)[-12000:]
     docker = ensure_docker(log)
-    folder = os.path.join(APPS_DIR, app_id)
-    os.makedirs(folder, exist_ok=True)
-    os.chmod(APPS_DIR, 0o755)
-    values = {"media": MEDIA_DIR, "hostname": os.uname().nodename, "uid": 0, "gid": 0}
-    if app.get("owned"):
-        user = main_user()
-        values.update(uid=user.pw_uid, gid=user.pw_gid)
-    for name in app.get("dirs", []):
-        path = os.path.join(folder, name)
-        os.makedirs(path, exist_ok=True)
-        if app.get("owned"):
-            os.chown(path, values["uid"], values["gid"])
-    if app.get("media"):
-        os.makedirs(MEDIA_DIR, exist_ok=True)
-    compose_file = os.path.join(folder, "compose.yaml")
-    write_file(compose_file, app["compose"].format(**values))
-    command = compose_command(docker) + ["-p", app_id, "--project-directory", folder, "-f", compose_file]
+    binds = []
+    if app.get("ports"):
+        allow_nonlocal_bind(log)
+        binds = app_binds()
+    folder, command = app_compose(docker, app_id, app, binds)
     log.append("$ docker compose pull")
     pulled = run(command + ["pull"], timeout=30 * 60)
     log.append((pulled.stdout + pulled.stderr)[-3000:])
@@ -1154,6 +1250,28 @@ def install_app(app_id, options):
         raise
     log.append((started.stdout + started.stderr)[-3000:])
     log.append("Folder: " + folder)
+    if binds:
+        log.append(reach_text(binds))
+    return "\n".join(log)[-12000:]
+
+
+def rebind_app(app_id):
+    """Publishes a Docker program's ports again on the current addresses (the home network address changed, Tailscale
+    came later, or it was installed before 0.16 on every address). Neither the image nor the data change."""
+    app = app_definition(app_id)
+    if app["kind"] != "docker" or not app.get("ports"):
+        raise ValueError("This program has no ports to move.")
+    docker = docker_binary()
+    if not docker or not compose_command(docker) or not os.path.isfile(os.path.join(APPS_DIR, app_id, "compose.yaml")):
+        raise ValueError("The program is not installed here.")
+    log = []
+    allow_nonlocal_bind(log)
+    binds = app_binds()
+    _, command = app_compose(docker, app_id, app, binds)
+    log.append("$ docker compose up -d")
+    started = run(command + ["up", "-d"], timeout=10 * 60)
+    log.append((started.stdout + started.stderr)[-3000:])
+    log.append(reach_text(binds))
     return "\n".join(log)[-12000:]
 
 
@@ -1190,6 +1308,7 @@ def apps_status():
         except (RuntimeError, subprocess.TimeoutExpired):
             pass
     status = {}
+    wanted = None   # the addresses the Docker programs should listen on, looked up once when needed
     for app_id, app in APPS.items():
         if app["kind"] == "apt":
             installed = package_installed(app["packages"][0])
@@ -1197,6 +1316,17 @@ def apps_status():
         else:
             state = containers_by_name.get(app["container"], "")
             entry = {"installed": bool(state), "running": state == "running", "folder": os.path.join(APPS_DIR, app_id)}
+            if state and app.get("ports"):
+                try:
+                    with open(os.path.join(APPS_DIR, app_id, "compose.yaml"), encoding="utf-8") as handle:
+                        bound = bound_addresses(handle.read())
+                except OSError:
+                    bound = None   # not installed from here: nothing to change
+                if bound is not None:
+                    if wanted is None:
+                        wanted = app_binds()
+                    entry["binds"] = [address for address in bound if address != "127.0.0.1"]
+                    entry["rebind"] = needs_rebind(bound, wanted)
         status[app_id] = entry
     status["docker"] = {"installed": bool(docker)}
     if status["samba"]["installed"]:
@@ -1374,6 +1504,8 @@ def dispatch(args):
         return install_app(args[1], read_options())
     if len(args) == 2 and args[0] == "app-remove":
         return remove_app(args[1])
+    if len(args) == 2 and args[0] == "app-rebind":
+        return rebind_app(args[1])
     if args == ["tailscale-login"]:
         return tailscale_login()
     if len(args) == 2 and args[0] == "tailscale-https" and args[1] in ("enable", "disable"):

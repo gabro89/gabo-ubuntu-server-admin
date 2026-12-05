@@ -30,6 +30,8 @@ PAGES = [
     ("?lang=en#containers", "view-containers", "jellyfin"),
     ("?lang=en#ports", "view-ports", "sshd"),
     ("?lang=en#apps", "view-apps", "Vaultwarden"),
+    ("?lang=en#apps", "view-apps", "192.168.1.20, 100.101.102.103"),
+    ("?lang=hu#apps", "view-apps", "Csak otthoni hálózat"),
     ("?lang=en&ts=off#apps", "view-apps", "HTTPS for this panel"),
     ("?lang=hu&ts=on#apps", "view-apps", "https://homeserver.tail1234.ts.net"),
     ("?lang=en&au=off&pw=temp#overview", "view-overview", "Automatic security updates are off"),

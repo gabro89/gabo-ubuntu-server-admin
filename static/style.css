@@ -287,6 +287,7 @@ tr.failed td:first-child { box-shadow: inset 3px 0 0 var(--red); }
 .app-summary { font-weight: 600; }
 .app-details { color: #c0cde0; font-size: .88rem; }
 .app-note { padding: 8px 10px; border-radius: 8px; background: rgba(112, 167, 255, .08); color: #b9cdf0; font-size: .82rem; }
+.app-note.warn { background: rgba(242, 198, 109, .1); color: #ffd27a; }
 .app-card .facts { margin-top: 2px; }
 .app-card .facts code { font-size: .8rem; }
 .app-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: auto; padding-top: 6px; }

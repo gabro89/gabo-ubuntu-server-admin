@@ -115,7 +115,9 @@ Commands that need root ask for sudo by themselves. Settings are stored in `/etc
   failed there, and the overview lists those failures with a link.
 - **Recommended programs** page: Jellyfin, Samba share, Syncthing, Tailscale, AdGuard Home, Uptime Kuma,
   Vaultwarden and Fail2ban, installed with one click (Ubuntu packages or Docker containers with their data in
-  `/srv/gabo-apps`), with their web page, status and an uninstall button that keeps the data.
+  `/srv/gabo-apps`), with their web page, status and an uninstall button that keeps the data. The Docker programs
+  listen only on the home network address, the Tailscale address and 127.0.0.1 (Docker opens published ports past
+  ufw, so a port on every address would be open to the internet on a server with a public address).
 - **System status**: CPU use and load, memory, swap, uptime, temperature, and how full each disk is
   (yellow above 80 %, red above 90 %). It refreshes every 10 seconds while the page is open.
 - **Docker containers** (the tab shows when Docker is installed): state and health, CPU and memory, published ports with

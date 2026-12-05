@@ -256,6 +256,20 @@ jobs:
           status uptime-kuma 's["uptime-kuma"]["running"]'
           for i in $(seq 1 60); do curl -fsS -o /dev/null http://127.0.0.1:3001/ && break; sleep 1; done
           curl -fsS -o /dev/null http://127.0.0.1:3001/
+          # its port is published only on the home network address and 127.0.0.1, never on every address
+          cat /srv/gabo-apps/uptime-kuma/compose.yaml
+          grep -q '"127.0.0.1:3001:3001"' /srv/gabo-apps/uptime-kuma/compose.yaml
+          if grep -qE '^ *- "[0-9]+:[0-9]+' /srv/gabo-apps/uptime-kuma/compose.yaml; then echo 'a port on every address'; exit 1; fi
+          test "$(cat /proc/sys/net/ipv4/ip_nonlocal_bind)" = 1
+          status uptime-kuma 'not s["uptime-kuma"]["rebind"] and "*" not in s["uptime-kuma"]["binds"]'
+          # installed by an earlier version (every address): it is offered and done
+          sudo sed -i -E 's/"[0-9.]+:3001:3001"/"3001:3001"/' /srv/gabo-apps/uptime-kuma/compose.yaml
+          status uptime-kuma 's["uptime-kuma"]["rebind"] and s["uptime-kuma"]["binds"] == ["*"]'
+          app '{"action":"rebind","id":"uptime-kuma"}'
+          grep -q 'not from the internet' job.json
+          status uptime-kuma 'not s["uptime-kuma"]["rebind"] and s["uptime-kuma"]["running"]'
+          for i in $(seq 1 60); do curl -fsS -o /dev/null http://127.0.0.1:3001/ && break; sleep 1; done
+          curl -fsS -o /dev/null http://127.0.0.1:3001/
           app '{"action":"install","id":"tailscale"}'
           curl -fsS "${H[@]}" -d '{}' "$BASE/api/tailscale-login" | tee ts.json; echo
           python3 -c 'import json; t = json.load(open("ts.json")); assert t["authUrl"].startswith("https://login.tailscale.com/"), t'

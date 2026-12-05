@@ -52,6 +52,7 @@ function appFacts(app, status) {
     }
   }
   if (app.kind === "docker" && status.folder) facts.push([t("app_folder"), status.folder]);
+  if (status.binds) facts.push([t("app_reach"), status.binds.includes("*") ? t("app_reach_all") : status.binds.join(", ") || "127.0.0.1"]);
   return facts;
 }
 
@@ -70,6 +71,7 @@ function appCard(app) {
     <p class="app-summary">${escapeHtml(text.summary)}</p>
     <p class="app-details">${escapeHtml(text.details)}</p>
     ${text.note ? `<p class="app-note">ℹ ${escapeHtml(text.note)}</p>` : ""}
+    ${status.rebind ? `<p class="app-note warn">⚠ ${escapeHtml(t(status.binds && status.binds.includes("*") ? "app_rebind_all" : "app_rebind_moved"))}</p>` : ""}
     ${facts.length ? `<dl class="facts">${facts.map(([label, value]) => `<dt>${escapeHtml(label)}</dt><dd><code>${escapeHtml(value)}</code></dd>`).join("")}</dl>` : ""}`;
   const actions = document.createElement("div");
   actions.className = "app-actions";
@@ -92,6 +94,7 @@ function appCard(app) {
         actions.append(actionButton(t("ts_https_enable"), "primary", () => tailscaleHttps(true)));
       }
     }
+    if (status.rebind) actions.append(actionButton(t("app_rebind"), "primary", () => rebindApp(app)));
     actions.append(actionButton(t("app_remove"), "danger-outline", () => removeApp(app)));
   }
   const site = document.createElement("a");
@@ -162,6 +165,14 @@ async function removeApp(app) {
   body.innerHTML = lines.map((line) => `<p>${escapeHtml(line)}</p>`).join("");
   if (!(await askConfirm(t("app_remove_title", text.name), body, t("app_remove"), true))) return;
   await startJob("/api/app", { action: "remove", id: app.id });
+  $("#job-card").scrollIntoView({ behavior: "smooth", block: "center" });
+}
+
+async function rebindApp(app) {
+  const body = document.createElement("p");
+  body.textContent = t("app_rebind_body");
+  if (!(await askConfirm(t("app_rebind_title", appText(app).name), body, t("app_rebind")))) return;
+  await startJob("/api/app", { action: "rebind", id: app.id });
   $("#job-card").scrollIntoView({ behavior: "smooth", block: "center" });
 }
 
