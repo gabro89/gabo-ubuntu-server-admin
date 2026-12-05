@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+## 0.17.0 – 2026-12-05
+
 - **Security: signed releases.** Release tags are now signed (SSH signature), and `gabo-server-admin update` (also
   from the UI and the nightly automatic update) installs a release only if its tag is signed by a key in
   `/etc/gabo-server-admin.signers`, the copy already on the server. Someone with push access to the GitHub repository
