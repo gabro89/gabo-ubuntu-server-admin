@@ -359,7 +359,10 @@ jobs:
           wait_job; grep -q '"succeeded"' job.json
           apt-config dump | grep -q 'APT::Periodic::Unattended-Upgrade "1"'
           systemctl is-active apt-daily.timer apt-daily-upgrade.timer
-          au; python3 -c "import json; a = json.load(open('au.json')); assert a['enabled'] and a['installed'] and a['next'], a"
+          au; python3 -c "import json; a = json.load(open('au.json')); assert a['enabled'] and a['installed'], a"
+          # right after switching on, systemd may not have worked out the timer's next run yet
+          for i in $(seq 1 20); do python3 -c "import json; assert json.load(open('au.json'))['next']" 2>/dev/null && break; sleep 1; au >/dev/null; done
+          python3 -c "import json; a = json.load(open('au.json')); assert a['next'], a"
           curl -fsS -b jar "$BASE/api/auto-updates-log" | python3 -c "import json,sys; assert 'log' in json.load(sys.stdin)"
           curl -sS -o /dev/null -w '%{http_code}' "${H[@]}" -d '{"action":"x"}' "$BASE/api/auto-updates" | grep -q 400
       - name: Log on failure
