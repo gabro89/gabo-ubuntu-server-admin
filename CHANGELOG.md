@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+## 0.16.0 – 2026-12-05
+
 - **Security: Docker programs only on the home network.** Jellyfin, Syncthing, Uptime Kuma and Vaultwarden now
   publish their ports only on the server's home network address (192.168.x, 10.x, 172.16–31.x), its Tailscale
   address and 127.0.0.1, instead of every address. Docker opens published ports past ufw, so on a server with a
@@ -13,7 +15,6 @@
   switched on (`/etc/sysctl.d/60-gabo-server-admin.conf`), so the programs still start at boot when Docker comes up
   before the network or Tailscale has its address. AdGuard Home runs on the host network and is not affected: its
   setup page chooses the addresses.
-
 - **Security:** changing the password (`sudo gabo-server-admin password` or the setup wizard) now signs out every
   browser that was signed in; before, saved sign-ins stayed valid for up to 8 hours.
 - **Security:** sign-in attempts sent at the same moment no longer all slip under the limit of 8 per 15 minutes: an
