@@ -250,7 +250,9 @@ else
 fi
 if [ ${#need[@]} -gt 0 ]; then
   info "Hiányzó csomagok telepítése: ${need[*]}" "Installing missing packages: ${need[*]}"
-  { DEBIAN_FRONTEND=noninteractive apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "${need[@]}"; } ||
+  # on a fresh server the first automatic update often holds the apt lock: wait for it instead of failing
+  { DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 update -qq &&
+    DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 install -y -qq "${need[@]}"; } ||
     die "Nem sikerült telepíteni: ${need[*]} – telepítsd kézzel, majd futtasd újra." \
         "Could not install: ${need[*]} – install them manually, then run this again."
 fi

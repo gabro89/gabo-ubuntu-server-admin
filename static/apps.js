@@ -108,9 +108,9 @@ function appCard(app) {
 function passwordFields() {
   const wrap = document.createElement("div");
   wrap.innerHTML = `<label for="share-pw">${escapeHtml(t("share_password"))}</label>
-    <input id="share-pw" type="password" autocomplete="new-password" minlength="8">
+    <input id="share-pw" type="password" autocomplete="new-password" minlength="8" maxlength="128">
     <label for="share-pw2">${escapeHtml(t("share_password_again"))}</label>
-    <input id="share-pw2" type="password" autocomplete="new-password" minlength="8">
+    <input id="share-pw2" type="password" autocomplete="new-password" minlength="8" maxlength="128">
     <p class="muted small-note" id="share-pw-note">${escapeHtml(t("share_password_hint"))}</p>`;
   const check = () => {
     const first = wrap.querySelector("#share-pw").value;

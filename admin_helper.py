@@ -50,7 +50,14 @@ SIZE_UNITS = {
 }
 
 
+APT_GET = "/usr/bin/apt-get"
+# apt waits this long for the lock when the daily automatic update (or another apt) is running, instead of failing at once
+APT_LOCK_WAIT = 600
+
+
 def run(command, timeout=120):
+    if command and command[0] == APT_GET:
+        command = [APT_GET, "-o", "DPkg::Lock::Timeout={}".format(APT_LOCK_WAIT), *command[1:]]
     env = os.environ.copy()
     env.update({"LC_ALL": "C", "DEBIAN_FRONTEND": "noninteractive", "NEEDRESTART_MODE": "a"})
     result = subprocess.run(
@@ -1029,6 +1036,8 @@ def fail2ban_setup(log):
 def samba_setup(password, log):
     if len(password) < 8:
         raise ValueError("The share password must be at least 8 characters.")
+    if len(password) > 128 or re.search(r"[\x00-\x1f\x7f]", password):   # smbpasswd reads it line by line
+        raise ValueError("The share password must not contain line breaks or control characters.")
     user = main_user()
     os.makedirs(SHARE_DIR, exist_ok=True)
     os.chown(SHARE_DIR, user.pw_uid, user.pw_gid)

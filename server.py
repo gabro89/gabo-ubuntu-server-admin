@@ -99,17 +99,35 @@ def password_hash(password, salt, iterations=310_000):
 
 
 # --- sessions: only token hashes are kept, on disk too, so a restart (e.g. an update) does not sign users out
+def password_mark():
+    """Ties the saved sessions to the password: after a password change they are not loaded again."""
+    return hashlib.sha256(("gsa-sessions:" + PASSWORD_HASH).encode()).hexdigest()[:32]
+
+
 def sessions_load():
     try:
         data = json.loads(SESSIONS_FILE.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return
+    if not isinstance(data, dict):
+        return
+    if "sessions" in data:
+        if data.get("password") != password_mark():
+            return   # the password was changed since: every earlier sign-in ends
+        data = data["sessions"]
+        if not isinstance(data, dict):
+            return
+    # else: the file of a version before 0.16, without the mark (read once, written in the new form)
     now = time.time()
     with SESSIONS_LOCK:
         for token_hash, item in data.items():
-            if (isinstance(item, dict) and re.fullmatch(r"[0-9a-f]{64}", token_hash)
-                    and isinstance(item.get("csrf"), str) and float(item.get("expires", 0)) > now):
-                SESSIONS[token_hash] = {"csrf": item["csrf"], "expires": float(item["expires"])}
+            try:
+                expires = float(item["expires"])
+            except (TypeError, KeyError, ValueError):
+                continue
+            if (re.fullmatch(r"[0-9a-f]{64}", token_hash) and isinstance(item.get("csrf"), str)
+                    and now < expires <= now + SESSION_SECONDS):
+                SESSIONS[token_hash] = {"csrf": item["csrf"], "expires": expires}
 
 
 def sessions_save():
@@ -117,7 +135,8 @@ def sessions_save():
     if not STATE_DIR.is_dir() or not os.access(str(STATE_DIR), os.W_OK):
         return
     now = time.time()
-    data = {key: value for key, value in SESSIONS.items() if value["expires"] > now}
+    data = {"password": password_mark(),
+            "sessions": {key: value for key, value in SESSIONS.items() if value["expires"] > now}}
     temp = SESSIONS_FILE.with_suffix(".tmp")
     try:
         fd = os.open(str(temp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -283,13 +302,23 @@ def self_update_status():
     }
 
 
-def login_delay(ip):
+LOGIN_WINDOW = 900
+LOGIN_ATTEMPTS = 8
+
+
+def login_attempt(ip):
+    """Counts a sign-in attempt before the password is checked, so requests sent at the same moment cannot all slip
+    under the limit. Returns the seconds to wait when there were too many; a successful sign-in forgets them."""
     now = time.time()
     with LOGIN_LOCK:
-        failures = [stamp for stamp in LOGIN_FAILURES.get(ip, []) if now - stamp < 900]
-        LOGIN_FAILURES[ip] = failures
-        if len(failures) >= 8:
-            return max(1, int(900 - (now - failures[0])))
+        if len(LOGIN_FAILURES) > 10_000:   # many addresses (IPv6): drop the ones with nothing recent
+            for key in [key for key, stamps in LOGIN_FAILURES.items() if not stamps or now - stamps[-1] >= LOGIN_WINDOW]:
+                del LOGIN_FAILURES[key]
+        attempts = [stamp for stamp in LOGIN_FAILURES.get(ip, []) if now - stamp < LOGIN_WINDOW]
+        if len(attempts) >= LOGIN_ATTEMPTS:
+            LOGIN_FAILURES[ip] = attempts
+            return max(1, int(LOGIN_WINDOW - (now - attempts[0])))
+        LOGIN_FAILURES[ip] = attempts + [now]
     return 0
 
 
@@ -351,6 +380,7 @@ def host_allowed(header, peer, machine, allowed=ALLOWED_HOSTS):
 class Handler(http.server.BaseHTTPRequestHandler):
     server_version = "GaboServerAdmin"
     sys_version = ""
+    timeout = 30   # a client that stops sending (half a request) must not hold a thread forever
 
     def send_json(self, status, value, headers=None):
         data = json.dumps(value, ensure_ascii=True).encode("utf-8")
@@ -588,11 +618,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def login(self, data):
         ip = client_ip(self.client_address[0], self.headers.get("X-Forwarded-For", ""))
-        if login_delay(ip):
+        if login_attempt(ip):
             raise ApiError(429, "too_many_attempts", "Too many attempts. Try again later.")
         if not verify_password(str(data.get("password", ""))):
-            with LOGIN_LOCK:
-                LOGIN_FAILURES.setdefault(ip, []).append(time.time())
             time.sleep(0.25)
             raise ApiError(403, "wrong_password", "Incorrect password.")
         with LOGIN_LOCK:
@@ -669,6 +697,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 password = str(data.get("password", ""))
                 if len(password) < 8:
                     raise ApiError(400, "share_password_short", "The share password must be at least 8 characters.")
+                if len(password) > 128 or re.search(r"[\x00-\x1f\x7f]", password):
+                    raise ApiError(400, "share_password_invalid",
+                                   "The share password must not contain line breaks or control characters.")
                 options["password"] = password
             return self.send_json(202, create_job("app-" + action, (app_id,), stdin=json.dumps(options)))
         if path == "/api/auto-updates":

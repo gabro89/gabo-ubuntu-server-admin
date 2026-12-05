@@ -1,4 +1,6 @@
+import subprocess
 import unittest
+from unittest import mock
 
 import admin_helper
 import packages
@@ -35,6 +37,25 @@ class RemovalTests(unittest.TestCase):
         for bad in ("", "-y", "Samba", "a b", "a;b", "../x", "--purge"):
             self.assertIsNone(admin_helper.PACKAGE_RE.fullmatch(bad), bad)
             self.assertIsNone(server.PACKAGE_RE.fullmatch(bad), bad)
+
+
+class AptLockTests(unittest.TestCase):
+    def test_apt_waits_for_the_lock_instead_of_failing(self):
+        done = subprocess.CompletedProcess([], 0, "", "")
+        with mock.patch.object(admin_helper.subprocess, "run", return_value=done) as call:
+            admin_helper.run(["/usr/bin/apt-get", "remove", "-y", "hello"])
+            admin_helper.run(["/usr/bin/systemctl", "restart", "cron.service"])
+        self.assertEqual(call.call_args_list[0].args[0], [
+            "/usr/bin/apt-get", "-o", "DPkg::Lock::Timeout={}".format(admin_helper.APT_LOCK_WAIT), "remove", "-y", "hello"])
+        self.assertEqual(call.call_args_list[1].args[0], ["/usr/bin/systemctl", "restart", "cron.service"])
+
+
+class SharePasswordTests(unittest.TestCase):
+    def test_line_breaks_and_control_characters_are_refused(self):
+        for bad in ("long enough\npassword", "tab\tin the middle", "x" * 129):
+            with self.assertRaises(ValueError), mock.patch.object(admin_helper, "main_user") as user:
+                admin_helper.samba_setup(bad, [])
+            user.assert_not_called()   # refused before anything is changed
 
 
 class CategoryTests(unittest.TestCase):

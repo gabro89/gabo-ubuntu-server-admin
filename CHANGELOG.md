@@ -4,6 +4,18 @@
 
 ## Unreleased
 
+- **Security:** changing the password (`sudo gabo-server-admin password` or the setup wizard) now signs out every
+  browser that was signed in; before, saved sign-ins stayed valid for up to 8 hours.
+- **Security:** sign-in attempts sent at the same moment no longer all slip under the limit of 8 per 15 minutes: an
+  attempt is counted before the password is checked.
+- **Security:** a client that stops halfway through a request is cut off after 30 seconds instead of holding a
+  connection open forever.
+- Installing, removing and upgrading packages waits up to 10 minutes when the daily automatic update is holding the
+  apt lock, instead of failing at once with "Could not get lock". The installer waits too (on a fresh server the
+  first automatic update often runs just then).
+- The Samba share password is refused if it is longer than 128 characters or has a line break in it (`smbpasswd`
+  would have failed on it). A damaged saved sign-in file no longer stops the panel from starting.
+
 ## 0.15.0 – 2026-12-04
 
 - **HTTPS through Tailscale:** on the Tailscale card, *HTTPS for this panel* makes the panel reachable at

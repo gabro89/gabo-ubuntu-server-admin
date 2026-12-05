@@ -54,6 +54,69 @@ class SessionStoreTests(unittest.TestCase):
                     self.assertEqual(list(server.SESSIONS), ["a" * 64])
                     server.SESSIONS.clear()
 
+    def test_a_password_change_ends_the_saved_sessions(self):
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            with mock.patch.multiple(server, STATE_DIR=state, SESSIONS_FILE=state / "sessions.json",
+                                     PASSWORD_HASH="pbkdf2_sha256:310000:aa:bb"):
+                with server.SESSIONS_LOCK:
+                    server.SESSIONS.clear()
+                    server.SESSIONS["a" * 64] = {"csrf": "live", "expires": time.time() + 60}
+                    server.sessions_save()
+                    server.SESSIONS.clear()
+                with mock.patch.object(server, "PASSWORD_HASH", "pbkdf2_sha256:310000:cc:dd"):
+                    server.sessions_load()
+                with server.SESSIONS_LOCK:
+                    self.assertEqual(server.SESSIONS, {})
+                server.sessions_load()   # the same password: kept
+                with server.SESSIONS_LOCK:
+                    self.assertEqual(list(server.SESSIONS), ["a" * 64])
+                    server.SESSIONS.clear()
+
+    def test_old_and_damaged_session_files(self):
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            path = state / "sessions.json"
+            with mock.patch.multiple(server, STATE_DIR=state, SESSIONS_FILE=path):
+                path.write_text(json.dumps({
+                    "a" * 64: {"csrf": "old-format", "expires": time.time() + 60},
+                    "b" * 64: {"csrf": "x", "expires": [1]},
+                    "c" * 64: "nonsense",
+                    "d" * 64: {"csrf": "x", "expires": time.time() + 10 * server.SESSION_SECONDS},
+                }), encoding="utf-8")
+                server.sessions_load()
+                with server.SESSIONS_LOCK:
+                    self.assertEqual(list(server.SESSIONS), ["a" * 64])
+                    server.SESSIONS.clear()
+                for text in ("[]", '{"password": "x", "sessions": []}', "null"):
+                    path.write_text(text, encoding="utf-8")
+                    server.sessions_load()
+                with server.SESSIONS_LOCK:
+                    self.assertEqual(server.SESSIONS, {})
+
+
+class LoginLimitTests(unittest.TestCase):
+    def setUp(self):
+        with server.LOGIN_LOCK:
+            server.LOGIN_FAILURES.clear()
+
+    tearDown = setUp
+
+    def test_attempts_at_the_same_moment_count_before_the_password_check(self):
+        results = []
+        threads = [threading.Thread(target=lambda: results.append(server.login_attempt("192.0.2.1"))) for _ in range(30)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        self.assertEqual(results.count(0), server.LOGIN_ATTEMPTS)
+        self.assertEqual(server.login_attempt("192.0.2.2"), 0)   # another address is not affected
+
+    def test_old_attempts_expire(self):
+        with server.LOGIN_LOCK:
+            server.LOGIN_FAILURES["192.0.2.1"] = [time.time() - server.LOGIN_WINDOW - 1] * 20
+        self.assertEqual(server.login_attempt("192.0.2.1"), 0)
+
 
 class UpdateCheckTests(unittest.TestCase):
     def setUp(self):
@@ -184,6 +247,32 @@ class AuthenticationApiTests(unittest.TestCase):
             urllib.request.urlopen(request)
         self.assertEqual(forbidden.exception.code, 403)
         forbidden.exception.close()
+
+    def test_a_half_sent_request_does_not_hold_the_server(self):
+        self.assertTrue(0 < server.Handler.timeout <= 60)
+
+    def test_wrong_passwords_are_limited_and_the_right_one_clears_the_count(self):
+        with server.LOGIN_LOCK:
+            server.LOGIN_FAILURES.clear()
+
+        def login(password):
+            request = urllib.request.Request(
+                self.base_url + "/api/login", data=json.dumps({"password": password}).encode(),
+                headers={"Content-Type": "application/json"}, method="POST",
+            )
+            try:
+                with urllib.request.urlopen(request) as response:
+                    return response.status
+            except urllib.error.HTTPError as error:
+                error.close()
+                return error.code
+
+        with mock.patch.object(server.time, "sleep"):
+            self.assertEqual(login(self.password), 200)
+            self.assertEqual([login("wrong") for _ in range(server.LOGIN_ATTEMPTS)], [403] * server.LOGIN_ATTEMPTS)
+            self.assertEqual(login(self.password), 429)
+        with server.LOGIN_LOCK:
+            server.LOGIN_FAILURES.clear()
 
 
 if __name__ == "__main__":
