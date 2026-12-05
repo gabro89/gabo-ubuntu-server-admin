@@ -4,6 +4,13 @@
 
 ## Unreleased
 
+- **Security: signed releases.** Release tags are now signed (SSH signature), and `gabo-server-admin update` (also
+  from the UI and the nightly automatic update) installs a release only if its tag is signed by a key in
+  `/etc/gabo-server-admin.signers`, the copy already on the server. Someone with push access to the GitHub repository
+  can no longer make servers install their code. `gabo-server-admin check` shows whether the new release's signature
+  is valid. Needs git 2.34 or newer (Ubuntu 22.04+); `GSA_VERIFY_RELEASES=0` in the settings file switches it off
+  (for forks). This release is the first signed one: the update to it is not checked yet, every later one is.
+
 ## 0.16.0 – 2026-12-05
 
 - **Security: Docker programs only on the home network.** Jellyfin, Syncthing, Uptime Kuma and Vaultwarden now

@@ -33,6 +33,7 @@ APP_USER=gabo-server-admin
 ENV_FILE=/etc/gabo-server-admin.env
 HELPER=/usr/local/libexec/gabo-server-admin-helper
 SUDOERS=/etc/sudoers.d/gabo-server-admin
+SIGNERS=/etc/gabo-server-admin.signers   # the keys that sign the releases (copied from release-signers)
 UNIT=/etc/systemd/system/gabo-server-admin.service
 UPD_UNIT=/etc/systemd/system/gabo-server-admin-update.service
 UPD_PATH=/etc/systemd/system/gabo-server-admin-update.path
@@ -289,6 +290,13 @@ prepare_source() {
     if [ -z "${GSA_BRANCH:-}" ]; then
       local tag; tag="$(git -C "$tmp" tag -l 'v[0-9]*' --sort=-v:refname | grep -v -- '-' | head -n 1 || true)"
       [ -z "$tag" ] || git -C "$tmp" reset -q --hard "$tag"
+      # installed before: the new download must be signed by a key this server already trusts
+      if [ -n "$tag" ] && [ -s "$SIGNERS" ] && [ "$(env_get GSA_VERIFY_RELEASES)" != 0 ] &&
+         ! git -C "$tmp" -c gpg.ssh.allowedSignersFile="$SIGNERS" verify-tag "$tag" >/dev/null 2>&1; then
+        rm -rf "$tmp"
+        die "A letöltött $tag kiadást nem írta alá a $SIGNERS kulcsai közül egyik sem (vagy a git 2.34-nél régebbi)." \
+            "The downloaded release $tag is not signed by any key in $SIGNERS (or git is older than 2.34)."
+      fi
     fi
   fi
   if [ -e "$DEST" ]; then
@@ -407,6 +415,9 @@ write_service() {
   visudo -qcf "$sudo_tmp" || die "Hibás sudoers szabály." "Invalid sudoers rule."
   install -o root -g root -m 440 "$sudo_tmp" "$SUDOERS"
   rm -f "$sudo_tmp"
+  # "gabo-server-admin update" installs only a release signed by one of these keys. They come from the code being
+  # installed now, which an update has already checked, so a new key can arrive in a release signed by the old one.
+  if [ -s "$DEST/release-signers" ]; then install -o root -g root -m 644 "$DEST/release-signers" "$SIGNERS"; fi
 
   cat >"$UNIT" <<EOF
 [Unit]
@@ -671,6 +682,7 @@ if [ "$DEMO" = 1 ]; then
   demo "A program a $DEST mappába kerülne (git-klón)." "The program would go to $DEST (a git clone)."
   demo "Felhasználó: $APP_USER (rendszerfelhasználó, shell nélkül)" "User: $APP_USER (system user, no shell)"
   demo "Root segéd: $HELPER, sudo szabály: $SUDOERS" "Root helper: $HELPER, sudo rule: $SUDOERS"
+  demo "A kiadások aláíró kulcsai: $SIGNERS" "The release signing keys: $SIGNERS"
   demo "Beállítások: $ENV_FILE" "Settings: $ENV_FILE"
   demo "Szolgáltatás: $UNIT, kezelő parancs: $BIN" "Service: $UNIT, management command: $BIN"
   [ "$NEW_UPD" = 1 ] && demo "Frissítés a felületről: $UPD_PATH" "Updating from the UI: $UPD_PATH"

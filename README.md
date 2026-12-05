@@ -91,6 +91,14 @@ The web process does not get root rights for this. It only drops a request file 
 which the `gabo-server-admin-update.path` systemd unit watches; that runs `gabo-server-admin update` as root,
 outside the web service. The log is in `/var/log/gabo-server-admin-update.log`.
 
+**Signed releases.** The release tags are signed with SSH, and an update installs a release only if its tag is signed
+by a key in `/etc/gabo-server-admin.signers`: the copy already on the server, never the one in the new download. So
+someone who gets push access to the GitHub repository, or tampers with the download, still cannot make servers run
+their code. The keys come from `release-signers` in the repository (a new key arrives in a release signed by the old
+one). This needs git 2.34 or newer (Ubuntu 22.04 and later). `--main` installs unreleased code without the check, as
+it is not signed. A fork either signs its releases with its own key and lists it in `release-signers`, or switches
+the check off with `GSA_VERIFY_RELEASES=0` in `/etc/gabo-server-admin.env`.
+
 ## Management command
 
 | Command | What it does |
@@ -220,7 +228,9 @@ check sign-in, layout, translations and API error handling.
    ```bash
    ./release.sh            # patch: 0.2.0 → 0.2.1   (also: minor, major, or an exact 1.0.0; --dry-run to preview)
    ```
-   It runs the checks and tests, updates `VERSION` and `CHANGELOG.md`, commits, creates the `vX.Y.Z` tag and pushes everything.
+   It runs the checks and tests, updates `VERSION` and `CHANGELOG.md`, commits, creates the signed `vX.Y.Z` tag and
+   pushes everything. Signing is set up once per clone (the key's public half must be in `release-signers`):
+   `git config gpg.format ssh && git config user.signingkey ~/.ssh/id_ed25519`.
    GitHub Actions then creates the release page under *Releases*.
 3. Servers show the update badge within a day (*Check for updates* shows it right away). Only released versions reach
    the servers, so pushing to `main` alone changes nothing there.
@@ -238,6 +248,7 @@ check sign-in, layout, translations and API error handling.
 | `gabo-server-admin.sh` | the `gabo-server-admin` management command (update, status, config…) |
 | `VERSION`, `CHANGELOG.md` | version number and change history |
 | `release.sh` | releases a new version (developer tool) |
+| `release-signers` | the public keys that sign the releases (servers check updates against their own copy) |
 | `tests/` | unit tests, and `check_i18n.js` for the translations |
 | `dev/` | `preview.py` and `mock.js`: the page with sample data; `smoke.py`: every view in a headless browser |
 

@@ -9,7 +9,10 @@
 #   ./release.sh minor --yes     # no confirmation
 #
 # Steps: checks → VERSION → CHANGELOG ("## Unreleased" becomes "## X.Y.Z – date";
-# if it is empty, the commit subjects since the last tag are used) → commit → tag vX.Y.Z → push.
+# if it is empty, the commit subjects since the last tag are used) → commit → signed tag vX.Y.Z → push.
+# The tag is signed with SSH (servers update only to a tag signed by a key in release-signers). Once per clone:
+#   git config gpg.format ssh && git config user.signingkey ~/.ssh/id_ed25519
+# and the key's public half in release-signers.
 # The tag push makes GitHub Actions create the GitHub Release page, and servers then show the update notice.
 # On Windows run it from Git Bash.
 set -euo pipefail
@@ -56,6 +59,21 @@ newer() { [ "$(printf '%s\n%s\n' "$1" "$2" | sort -t. -k1,1n -k2,2n -k3,3n | tai
 newer "$NEW" "$CUR" || die "$NEW is not newer than the current $CUR."
 TAG="v$NEW"
 if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then die "Tag $TAG already exists."; fi
+
+# the tag must be signed by a key the servers accept, or they will refuse the update
+SIGNERS="$(pwd -W 2>/dev/null || pwd)/release-signers"   # pwd -W: a path the Windows git understands
+[ "$(git config gpg.format || true)" = ssh ] && [ -n "$(git config user.signingkey || true)" ] ||
+  die "Tags are signed with SSH: git config gpg.format ssh && git config user.signingkey ~/.ssh/id_ed25519"
+KEY="$(git config user.signingkey)"; KEY="${KEY/#\~/$HOME}"
+case "$KEY" in
+  key::*) PUB="${KEY#key::}" ;;
+  *.pub) PUB="$(cat "$KEY")" ;;
+  *) PUB="$(ssh-keygen -y -f "$KEY")" || die "Cannot read the signing key: $KEY" ;;
+esac
+PUB="$(printf '%s' "$PUB" | awk '{print $1, $2}')"
+grep -qF "$PUB" "$SIGNERS" 2>/dev/null ||
+  die "The signing key ($KEY) is not in release-signers, so servers would refuse this release. Add its line:
+release@gabo-server-admin namespaces=\"git\" $PUB"
 
 LAST_TAG="$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)"
 RANGE="${LAST_TAG:+$LAST_TAG..}HEAD"
@@ -129,7 +147,12 @@ cat "$tmp" > CHANGELOG.md && rm -f "$tmp"
 
 git add VERSION CHANGELOG.md
 git commit -q -m "Release $TAG"
-git tag -a "$TAG" -m "Gabo Ubuntu Server Admin $NEW" -m "$NOTES"
+git tag -s "$TAG" -m "Gabo Ubuntu Server Admin $NEW" -m "$NOTES"
+if ! git -c gpg.ssh.allowedSignersFile="$SIGNERS" verify-tag "$TAG" >/dev/null 2>&1; then
+  git tag -d "$TAG" >/dev/null
+  die "The signature of $TAG does not check out against release-signers; the tag was removed, nothing was pushed
+(the release commit stays: git reset --hard HEAD~1 to undo it)."
+fi
 step "Pushing main and $TAG…"
 git push -q origin main
 git push -q origin "$TAG"

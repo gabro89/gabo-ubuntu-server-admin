@@ -1,0 +1,5 @@
+# The keys that sign the releases (the vX.Y.Z tags). Servers update only to a tag signed by one of them:
+# install.sh copies this file to /etc/gabo-server-admin.signers, and "gabo-server-admin update" checks the new tag
+# against that copy (the one already on the server, never the one in the new download) before installing it.
+# Format: git's allowed signers file (gpg.ssh.allowedSignersFile). A fork signs with its own key and lists it here.
+release@gabo-server-admin namespaces="git" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPvDec1xirJ3oVLIcxRGQ4hbSuMlJ/i4sV88JeABRNxV

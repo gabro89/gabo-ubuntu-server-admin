@@ -12,6 +12,7 @@ BIN=/usr/local/bin/gabo-server-admin
 SERVICE=gabo-server-admin
 APP_USER=gabo-server-admin
 SELF="$DIR/gabo-server-admin.sh"
+SIGNERS=/etc/gabo-server-admin.signers   # the release keys; install.sh copies them from release-signers
 
 if [ -t 1 ]; then B=$'\e[1m'; G=$'\e[32m'; Y=$'\e[33m'; R=$'\e[31m'; C=$'\e[36m'; N=$'\e[0m'; else B="" G="" Y="" R="" C="" N=""; fi
 
@@ -50,6 +51,36 @@ fetch_origin() {
 latest_tag() {
   git -C "$DIR" tag -l 'v[0-9]*' --sort=-v:refname | grep -v -- '-' | head -n 1 || true
 }
+# The release tag must be signed by a key in $SIGNERS: the copy already on this server, never the one in the new
+# download. Someone who can push to the GitHub repository (or tamper with the download) cannot make servers install
+# their code without the signing key. Prints why not and returns 1.
+signature_ok() {
+  local tag=$1 version out
+  if [ "$(setting GSA_VERIFY_RELEASES || true)" = 0 ]; then
+    warn "A kiadás aláírását nem ellenőrzi (GSA_VERIFY_RELEASES=0 a $ENV_FILE fájlban)." \
+         "The release signature is not checked (GSA_VERIFY_RELEASES=0 in $ENV_FILE)."
+    return 0
+  fi
+  if [ ! -s "$SIGNERS" ]; then
+    warn "Hiányzik a kiadások kulcsa: $SIGNERS (pótlás: sudo bash $DIR/install.sh --apply)." \
+         "The release keys are missing: $SIGNERS (to restore: sudo bash $DIR/install.sh --apply)."
+    return 1
+  fi
+  version="$(git --version | awk '{print $3}')"
+  if [ "$(printf '2.34\n%s\n' "$version" | sort -V | head -n 1)" != 2.34 ]; then
+    warn "Az aláírás ellenőrzéséhez git 2.34 vagy újabb kell (most: $version)." \
+         "Checking the signature needs git 2.34 or newer (found: $version)."
+    return 1
+  fi
+  if ! out="$(git -C "$DIR" -c gpg.ssh.allowedSignersFile="$SIGNERS" verify-tag "$tag" 2>&1)"; then
+    warn "A(z) $tag kiadást nem írta alá a $SIGNERS kulcsai közül egyik sem." \
+         "The release $tag is not signed by any key in $SIGNERS."
+    printf '%s\n' "$out" | sed 's/^/   /' >&2
+    return 1
+  fi
+  return 0
+}
+
 # "same", "older" (the target is newer: update) or "newer" (the installed code is ahead of the target, e.g. a
 # development checkout: never go back)
 compare_to() {
@@ -102,6 +133,7 @@ case "$CMD" in
       newer) ok "Naprakész (v$cur, újabb a legutóbbi kiadásnál: $tag)." "Up to date (v$cur, newer than the latest release, $tag)." ;;
       older)
         say "Telepítve: v$cur   Elérhető: ${tag#v}" "Installed: v$cur   Available: ${tag#v}"
+        if signature_ok "$tag"; then ok "Aláírás rendben." "Signature OK."; fi
         git -C "$DIR" log --oneline --no-decorate "HEAD..$tag" | head -n 20
         say "Frissítés: sudo gabo-server-admin update" "Update with: sudo gabo-server-admin update" ;;
     esac
@@ -142,6 +174,14 @@ case "$CMD" in
       new_rev="$old_rev"   # --force: install the current code again, never an older release
     fi
     if [ "$old_rev" != "$new_rev" ]; then
+      if [ "$follow_branch" = 1 ]; then
+        warn "A még ki nem adott kód nincs aláírva: ellenőrzés nélkül települ." \
+             "Unreleased code is not signed: it is installed without a check."
+      elif signature_ok "$target"; then
+        ok "Aláírás rendben: $target" "Signature OK: $target"
+      else
+        die "A frissítés nem települt." "The update was not installed."
+      fi
       if [ -n "$(git -C "$DIR" status --porcelain)" ]; then
         git -C "$DIR" -c user.name=gabo-server-admin -c user.email=root@localhost \
           stash push -q --include-untracked -m "gabo-server-admin update $(date '+%F %T')" || true
@@ -193,7 +233,8 @@ case "$CMD" in
     rm -f "$UNIT" "$BIN" /etc/systemd/system/gabo-server-admin-update.service /etc/systemd/system/gabo-server-admin-update.path \
           /etc/systemd/system/gabo-server-admin-autoupdate.service /etc/systemd/system/gabo-server-admin-autoupdate.timer \
           /etc/systemd/system/gabo-server-admin-wol.service \
-          /etc/sudoers.d/gabo-server-admin /usr/local/libexec/gabo-server-admin-helper /var/log/gabo-server-admin-update.log
+          /etc/sudoers.d/gabo-server-admin /usr/local/libexec/gabo-server-admin-helper /var/log/gabo-server-admin-update.log \
+          "$SIGNERS"
     rm -rf /var/lib/gabo-server-admin
     systemctl daemon-reload
     userdel "$APP_USER" 2>/dev/null || true

@@ -21,5 +21,15 @@ class StaticFilesTest(unittest.TestCase):
         self.assertEqual(loaded[-1], "app", "app.js starts the page, so it must come last")
 
 
+class ReleaseSignersTest(unittest.TestCase):
+    def test_the_release_keys_are_an_allowed_signers_file(self):
+        text = (Path(server.ROOT) / "release-signers").read_text(encoding="utf-8")
+        keys = [line for line in text.splitlines() if line.strip() and not line.startswith("#")]
+        self.assertTrue(keys, "servers would refuse every update without a key")
+        for line in keys:
+            # only the principal, the git namespace and the key: no comment that could carry a name or address
+            self.assertRegex(line, r'^\S+ namespaces="git" (ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp256) [A-Za-z0-9+/]+=*$')
+
+
 if __name__ == "__main__":
     unittest.main()

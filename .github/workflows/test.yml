@@ -306,6 +306,33 @@ jobs:
           sudo test ! -e /var/lib/gabo-server-admin/update-request
           for i in $(seq 1 20); do curl -fsS -b jar "$BASE/api/selfupdate" >/dev/null 2>&1 && break; sleep 0.5; done
           curl -fsS -b jar "$BASE/api/selfupdate" | grep -q '"done": true'
+      - name: Updates only to a signed release
+        run: |
+          D=/opt/gabo-ubuntu-server-admin
+          G=(sudo git -C "$D" -c user.name=ci -c user.email=ci@localhost)
+          sudo test -s /etc/gabo-server-admin.signers
+          before="$(sudo git -C "$D" rev-parse HEAD)"
+          # a newer release that nobody signed: refused, nothing changes
+          "${G[@]}" commit -q --allow-empty -m "unsigned test release"
+          "${G[@]}" tag -a v99.0.0 -m test
+          "${G[@]}" reset -q --hard "$before"
+          if sudo gabo-server-admin update > upd.txt 2>&1; then cat upd.txt; echo 'an unsigned release was installed'; exit 1; fi
+          cat upd.txt; grep -q 'is not signed by any key' upd.txt
+          test "$(sudo git -C "$D" rev-parse HEAD)" = "$before"
+          # signed by a key the server trusts: installed
+          ssh-keygen -q -t ed25519 -N '' -f "$RUNNER_TEMP/release-key"
+          printf 'ci namespaces="git" %s\n' "$(cut -d' ' -f1,2 "$RUNNER_TEMP/release-key.pub")" | sudo tee -a /etc/gabo-server-admin.signers
+          "${G[@]}" commit -q --allow-empty -m "signed test release"
+          "${G[@]}" -c gpg.format=ssh -c user.signingkey="$RUNNER_TEMP/release-key" tag -s v99.0.1 -m test
+          signed="$(sudo git -C "$D" rev-parse HEAD)"
+          "${G[@]}" reset -q --hard "$before"
+          sudo gabo-server-admin update | tee upd.txt
+          grep -q 'Signature OK: v99.0.1' upd.txt
+          test "$(sudo git -C "$D" rev-parse HEAD)" = "$signed"
+          systemctl is-active gabo-server-admin
+          # the update installed the signers file of the new code again: the test key is gone
+          if sudo grep -q '^ci ' /etc/gabo-server-admin.signers; then echo 'the test key stayed'; exit 1; fi
+          sudo git -C "$D" tag -d v99.0.0 v99.0.1
       - name: Reinstall keeps the settings
         run: |
           echo 'GSA_ALLOWED_HOSTS=admin.example.com' | sudo tee -a /etc/gabo-server-admin.env
