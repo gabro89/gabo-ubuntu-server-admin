@@ -39,6 +39,9 @@
 - **Fixed:** the panel could refuse some of the page's own files when the browser asked for all of them at once.
 - **Programs can be updated from their own card**, with the answer whether there was a newer version; a stopped one can be
   started there. When Docker is stopped, the programs no longer look uninstalled, and a button starts it.
+- **Fixed: a program that is already on the server is no longer offered for installation.** Jellyfin, Syncthing, Uptime
+  Kuma, Vaultwarden and AdGuard Home are also recognised when they run as a service or in a container of another name.
+  The page does not install a second one, and no longer offers to uninstall a container that it did not install.
 - **AdGuard Home** is installed on the home network and Tailscale addresses only, like the other programs: its setup page is
   no longer open on every address, it works when ufw is on, and the server's own DNS settings are left alone. One that is
   already set up stays as it is. Its DHCP server is not available this way.

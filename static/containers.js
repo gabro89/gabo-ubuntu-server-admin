@@ -154,6 +154,7 @@ async function loadContainers() {
     state.containersError = error.message;
   }
   renderContainers();
+  renderApps();         // the address of a program in a container of its own
   renderPorts();   // docker-proxy rows show the container name
 }
 

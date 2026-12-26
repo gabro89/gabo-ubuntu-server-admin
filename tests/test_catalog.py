@@ -47,11 +47,13 @@ class CatalogTests(unittest.TestCase):
 
 
 class AppStatusTests(unittest.TestCase):
-    def status(self, docker_ps):
+    def status(self, docker_ps, units=None, own=()):
         def run(command, timeout=0):
             return docker_ps()
         with mock.patch.object(admin_helper, "docker_binary", return_value="/usr/bin/docker"), \
                 mock.patch.object(admin_helper, "run", side_effect=run), \
+                mock.patch.object(admin_helper, "service_units", return_value=units or {}), \
+                mock.patch.object(admin_helper.os.path, "isfile", side_effect=lambda path: any(app in path for app in own)), \
                 mock.patch.object(admin_helper, "package_installed", return_value=False), \
                 mock.patch.object(admin_helper, "app_binds", return_value=["127.0.0.1"]):
             return admin_helper.apps_status()
@@ -65,11 +67,43 @@ class AppStatusTests(unittest.TestCase):
         self.assertNotIn("unknown", status["samba"])
 
     def test_programs_of_a_running_docker(self):
-        status = self.status(lambda: mock.Mock(stdout="jellyfin\texited\n"))
+        status = self.status(lambda: mock.Mock(stdout="jellyfin\texited\tjellyfin/jellyfin:latest\n"), own=["jellyfin"])
         self.assertEqual(status["docker"], {"installed": True, "running": True})
         self.assertEqual((status["jellyfin"]["installed"], status["jellyfin"]["running"]), (True, False))
-        self.assertFalse(status["jellyfin"]["managed"], "no compose.yaml of ours here")
+        self.assertTrue(status["jellyfin"]["managed"])
+        self.assertNotIn("external", status["jellyfin"])
         self.assertNotIn("unknown", status["syncthing"])
+
+    def test_programs_installed_another_way_are_seen(self):
+        listing = ("jellyfin\texited\tjellyfin/jellyfin:latest\nmedia\trunning\tlscr.io/linuxserver/jellyfin:10.9\n"
+                   "pw\trunning\tvaultwarden/server@sha256:12ab\nui\trunning\tx/jellyfin-vue\n")
+        units = {"syncthing@alex.service": True, "AdGuardHome.service": False, "uptime-kuma-backup.service": True}
+        status = self.status(lambda: mock.Mock(stdout=listing), units)
+        self.assertEqual(status["jellyfin"]["external"], {"kind": "container", "name": "media"})
+        self.assertEqual(status["vaultwarden"]["external"], {"kind": "container", "name": "pw"})
+        self.assertEqual(status["syncthing"]["external"], {"kind": "service", "name": "syncthing@alex.service"})
+        self.assertEqual((status["adguardhome"]["installed"], status["adguardhome"]["running"]), (True, False))
+        self.assertFalse(status["uptime-kuma"]["installed"])
+        self.assertNotIn("managed", status["jellyfin"])
+
+    def test_an_ubuntu_package_is_seen_while_docker_is_stopped(self):
+        def stopped():
+            raise RuntimeError("Cannot connect to the Docker daemon")
+        status = self.status(stopped, {"jellyfin.service": True})
+        self.assertTrue(status["jellyfin"]["running"])
+        self.assertNotIn("unknown", status["jellyfin"])
+
+    def test_the_users_own_program_is_neither_doubled_nor_removed(self):
+        with mock.patch.object(admin_helper, "docker_binary", return_value=None), \
+                mock.patch.object(admin_helper, "service_units", return_value={"jellyfin.service": True}), \
+                mock.patch.object(admin_helper, "ensure_docker") as ensure:
+            with self.assertRaisesRegex(ValueError, "already installed"):
+                admin_helper.install_app("jellyfin", {})
+            ensure.assert_not_called()
+        with mock.patch.object(admin_helper, "docker_binary", return_value="/usr/bin/docker"), \
+                mock.patch.object(admin_helper, "run") as run, self.assertRaisesRegex(ValueError, "not installed from here"):
+            admin_helper.remove_app("jellyfin")
+        run.assert_not_called()
 
     def test_adguard_home_set_up_on_the_host_network_stays_there(self):
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(admin_helper, "APPS_DIR", folder):

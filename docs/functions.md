@@ -58,6 +58,7 @@ What every button runs on the server, what stays afterwards, and its limits. Eve
 | Update | Docker: as for containers; package: as for services | for Docker programs nothing tells in advance that there is a newer version | Docker |
 | Start | starts the stopped container or service | | no |
 | Home network only | moves the program's ports to the server's current addresses | shown when the server's address changed, or for programs installed before 0.16 | yes |
+| Installed another way | shown as installed, with Open and Start | found by service name, container image or name; a program started by hand is not seen | yes |
 | Uninstall | `docker compose down` or `apt-get remove` | data and settings stay; delete the folder by hand if you do not need them | yes |
 
 ## Known limits

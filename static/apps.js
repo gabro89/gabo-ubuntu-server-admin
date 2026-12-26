@@ -8,12 +8,24 @@ const appById = (id) => APP_CATALOG.find((app) => app.id === id);
    answers counts: on the host network (installed before 0.18) by the process, otherwise by its published ports. */
 function appUrl(app, status) {
   if (!app.web || !status || !status.running) return "";
+  if (status.external) return externalUrl(status.external);
   if (app.web.process && Array.isArray(state.ports)) {
     const port = state.ports.find((entry) => entry.web && (entry.process === app.web.process
       || (entry.process === "docker-proxy" && [app.web.port, app.web.otherPort].includes(entry.port))));
     if (port) return portUrl(port);
   }
   return `http://${window.location.hostname}:${app.web.port}/`;
+}
+
+/* installed another way: its own port is known only from the list of ports or containers */
+function externalUrl({ kind, name }) {
+  if (kind === "service") {
+    const port = (Array.isArray(state.ports) ? state.ports : []).find((entry) => entry.unit === name && entry.web);
+    return port ? portUrl(port) : "";
+  }
+  const container = ((state.containers && state.containers.containers) || []).find((item) => item.name === name);
+  const port = container && container.ports.find((entry) => entry.web);
+  return port ? portUrl(port) : "";
 }
 
 function renderApps() {
@@ -45,6 +57,7 @@ function appFacts(app, status) {
       facts.push([t("ts_https"), status.https === "on" ? status.httpsUrl : t(status.https === "other" ? "ts_https_other" : "ts_https_off")]);
     }
   }
+  if (status.external) facts.push([t(status.external.kind === "service" ? "app_ext_service" : "app_ext_container"), status.external.name]);
   if (app.kind === "docker" && status.folder) facts.push([t("app_folder"), status.folder]);
   if (status.binds) facts.push([t("app_reach"), status.binds.includes("*") ? t("app_reach_all") : status.binds.join(", ") || "127.0.0.1"]);
   return facts;
@@ -64,7 +77,8 @@ function appCard(app) {
         <small>${escapeHtml(t(`cat_${app.category}`))} · ${escapeHtml(t(app.kind === "docker" ? "app_kind_docker" : "app_kind_apt"))}</small></div>${stateBadge}</div>
     <p class="app-summary">${escapeHtml(text.summary)}</p>
     <p class="app-details">${escapeHtml(text.details)}</p>
-    ${text.note ? `<p class="app-note">ℹ ${escapeHtml(text.note)}</p>` : ""}
+    ${status.external ? `<p class="app-note">ℹ ${escapeHtml(t("app_external"))}</p>` : ""}
+    ${text.note && !status.external ? `<p class="app-note">ℹ ${escapeHtml(text.note)}</p>` : ""}
     ${status.rebind ? `<p class="app-note warn">⚠ ${escapeHtml(t(status.binds && status.binds.includes("*") ? "app_rebind_all" : "app_rebind_moved"))}</p>` : ""}
     ${facts.length ? `<dl class="facts">${facts.map(([label, value]) => `<dt>${escapeHtml(label)}</dt><dd><code>${escapeHtml(value)}</code></dd>`).join("")}</dl>` : ""}`;
   const actions = document.createElement("div");
@@ -92,14 +106,16 @@ function appCard(app) {
     }
     if (!status.running) {
       actions.append(actionButton(t("act_start"), "primary",
-        () => (app.kind === "docker" ? runContainerAction("start", app.id) : runServiceAction("start", status.service))));
+        () => (status.external && status.external.kind === "service" ? runServiceAction("start", status.external.name)
+          : app.kind === "docker" ? runContainerAction("start", status.external ? status.external.name : app.id)
+            : runServiceAction("start", status.service))));
     }
     // a package shows the button when there is a newer one; for an image that turns out only when it is asked for
     const service = app.kind === "apt" && (state.services || []).find((item) => item.package === app.id && item.newVersion);
     if (service) actions.append(actionButton(t("act_update_to", service.newVersion), "good-button", () => upgradePackage(service)));
     if (status.managed) actions.append(actionButton(t("act_update"), "secondary", () => updateContainer({ name: app.id })));
     if (status.rebind) actions.append(actionButton(t("app_rebind"), "primary", () => rebindApp(app)));
-    actions.append(actionButton(t("app_remove"), "danger-outline", () => removeApp(app)));
+    if (!status.external) actions.append(actionButton(t("app_remove"), "danger-outline", () => removeApp(app)));
   }
   const site = document.createElement("a");
   site.href = app.homepage;

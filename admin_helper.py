@@ -1332,6 +1332,8 @@ def install_app(app_id, options, keep_compose=False):
             run(["/usr/bin/systemctl", "enable", "--now", app["service"]], timeout=2 * 60)
         firewall_lan(app_id, app.get("lan_ports"), True)
         return "\n".join(log)[-12000:]
+    if not keep_compose:   # a restore has removed the old container already
+        refuse_second_install(app_id)
     docker = ensure_docker(log)
     binds = []
     if app.get("ports"):
@@ -1387,8 +1389,10 @@ def remove_app(app_id):
     docker = docker_binary()
     folder = os.path.join(APPS_DIR, app_id)
     compose_file = os.path.join(folder, "compose.yaml")
+    if not os.path.isfile(compose_file):   # a container of the same name may be the user's own
+        raise ValueError("The program is not installed from here.")
     output = ""
-    if docker and os.path.isfile(compose_file) and compose_command(docker):
+    if docker and compose_command(docker):
         result = run(compose_command(docker) + ["-p", app_id, "--project-directory", folder, "-f", compose_file, "down"],
                      timeout=10 * 60)
         output = result.stdout + result.stderr
@@ -1399,16 +1403,81 @@ def remove_app(app_id):
     return (output + "\nThe data stays in " + folder)[-12000:]
 
 
+def program_pattern(app_id):
+    return "adguard-?home" if app_id == "adguardhome" else app_id
+
+
+def own_container(app_id, containers_by_name):
+    """Installed from here: the container has our name and there is a compose.yaml of ours."""
+    return APPS[app_id]["container"] in containers_by_name and os.path.isfile(os.path.join(APPS_DIR, app_id, "compose.yaml"))
+
+
+def installed_elsewhere(app_id, containers_by_name, units):
+    """The same program installed another way: {"kind": "service" | "container", "name", "running"}, or None.
+    containers_by_name: {name: (state, image)}, units: {unit: running}.
+    shortcut: a program started by hand or by a user's own systemd is not seen; add its process name if that matters."""
+    pattern = program_pattern(app_id)
+    unit_re = re.compile(r"(snap\.)?{}([.@].+)?\.service".format(pattern), re.I)
+    image_re = re.compile(r"(.+/)?{}(/server)?".format(pattern), re.I)
+    found = [("service", unit, runs) for unit, runs in units.items() if unit_re.fullmatch(unit)]
+    for name, (state, image) in containers_by_name.items():
+        repository = re.sub(r":[^:/]*$", "", image.split("@")[0])
+        if name == APPS[app_id]["container"] or image_re.fullmatch(repository):
+            found.append(("container", name, state == "running"))
+    if not found:
+        return None
+    kind, name, running = max(found, key=lambda item: item[2])   # a running one first
+    return {"kind": kind, "name": name, "running": running}
+
+
+def service_units():
+    """{unit: running} of every service that can be started: also the stopped ones and the instances of templates."""
+    units = {}
+    files = run(["/usr/bin/systemctl", "list-unit-files", "--type=service", "--no-pager", "--no-legend"]).stdout
+    for line in files.splitlines():
+        fields = line.split()
+        if len(fields) > 1 and "@." not in fields[0] and not fields[1].startswith("masked"):
+            units[fields[0]] = False
+    loaded = run(["/usr/bin/systemctl", "list-units", "--type=service", "--all", "--plain", "--no-pager", "--no-legend"]).stdout
+    for line in loaded.splitlines():
+        fields = line.lstrip("●*× ").split()
+        if len(fields) > 2 and fields[1] == "loaded":
+            units[fields[0]] = fields[2] == "active"
+    return units
+
+
+def docker_containers(docker):
+    """{name: (state, image)}; an error when Docker is stopped."""
+    listing = run([docker, "ps", "-a", "--format", "{{.Names}}\t{{.State}}\t{{.Image}}"], timeout=30).stdout
+    found = {}
+    for line in listing.splitlines():
+        name, state, image = (line.split("\t") + ["", ""])[:3]
+        found[name] = (state, image)
+    return found
+
+
+def refuse_second_install(app_id):
+    """The same program twice would fight for its ports, and a container of the user's own must not be replaced."""
+    docker = docker_binary()
+    try:
+        found = docker_containers(docker) if docker else {}
+    except (RuntimeError, subprocess.TimeoutExpired):
+        found = {}
+    if own_container(app_id, found):
+        return
+    other = installed_elsewhere(app_id, found, service_units())
+    if other:
+        raise ValueError("It is already installed on this server, not from here: {} ({}).".format(other["name"], other["kind"]))
+
+
 def apps_status():
     docker = docker_binary()
     docker_runs = False
     containers_by_name = {}
+    units = service_units()
     if docker:
         try:
-            listing = run([docker, "ps", "-a", "--format", "{{.Names}}\t{{.State}}"], timeout=30).stdout
-            for line in listing.splitlines():
-                name, _, state = line.partition("\t")
-                containers_by_name[name] = state
+            containers_by_name = docker_containers(docker)
             docker_runs = True
         except (RuntimeError, subprocess.TimeoutExpired):
             pass
@@ -1419,17 +1488,21 @@ def apps_status():
             installed = package_installed(app["packages"][0])
             entry = {"installed": installed, "running": installed and unit_active(app["service"]), "service": app["service"]}
         else:
-            state = containers_by_name.get(app["container"], "")
+            own = own_container(app_id, containers_by_name)
+            state = containers_by_name[app["container"]][0] if own else ""
             entry = {"installed": bool(state), "running": state == "running", "folder": os.path.join(APPS_DIR, app_id)}
-            if docker and not docker_runs:   # its containers cannot be seen now, which does not mean "not installed"
+            other = None if own else installed_elsewhere(app_id, containers_by_name, units)
+            if other:
+                entry = {"installed": True, "running": other["running"], "external": {"kind": other["kind"], "name": other["name"]}}
+            elif docker and not docker_runs:   # its containers cannot be seen now, which does not mean "not installed"
                 entry["unknown"] = True
             if state:
                 try:
                     with open(os.path.join(APPS_DIR, app_id, "compose.yaml"), encoding="utf-8") as handle:
                         bound = bound_addresses(handle.read())
                 except OSError:
-                    bound = None   # not installed from here: nothing to change
-                entry["managed"] = bound is not None   # there is a compose.yaml of ours, so it can be updated here
+                    bound = None
+                entry["managed"] = True
                 if bound:   # empty on the host network
                     if wanted is None:
                         wanted = app_binds()
@@ -1869,6 +1942,8 @@ def restore_backup(host, stamp, item):
             raise ValueError("Unknown backup.")
         if os.path.ismount(target):
             raise ValueError("{} is a disk of its own, so it cannot be moved aside. Restore it by hand.".format(target))
+        if is_app:
+            refuse_second_install(item)
         run(["/usr/bin/gzip", "-t", archive], timeout=3 * 60 * 60)   # before anything is touched
         docker = docker_binary()
         if is_app and docker and APPS[item]["container"] in run([docker, "ps", "-a", "--format", "{{.Names}}"], timeout=30).stdout.split():

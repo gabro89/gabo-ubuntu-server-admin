@@ -247,6 +247,14 @@ jobs:
           status jellyfin 'not s["jellyfin"]["installed"]'
           curl -sS -o /dev/null -w '%{http_code}' "${H[@]}" -d '{"action":"install","id":"nope-x"}' "$BASE/api/app" | grep -q 202
           wait_job; grep -q 'Unknown program' job.json
+          # a program that is there as a service of its own is recognised and not installed twice
+          printf '[Service]\nExecStart=/bin/sleep infinity\n' | sudo tee /etc/systemd/system/jellyfin.service >/dev/null
+          sudo systemctl daemon-reload; sudo systemctl start jellyfin
+          status jellyfin 's["jellyfin"]["running"] and s["jellyfin"]["external"] == {"kind": "service", "name": "jellyfin.service"}'
+          curl -fsS "${H[@]}" -d '{"action":"install","id":"jellyfin"}' "$BASE/api/app" >/dev/null
+          wait_job; grep -q 'already installed' job.json
+          sudo systemctl stop jellyfin; sudo rm /etc/systemd/system/jellyfin.service; sudo systemctl daemon-reload
+          status jellyfin 'not s["jellyfin"]["installed"]'
           curl -sS -o /dev/null -w '%{http_code}' "${H[@]}" -d '{"action":"install","id":"samba","password":"short"}' "$BASE/api/app" | grep -q 400
           app '{"action":"install","id":"fail2ban"}'
           status fail2ban 's["fail2ban"]["running"]'

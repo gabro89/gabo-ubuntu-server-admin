@@ -144,7 +144,7 @@
           jellyfin: { installed: true, running: true, managed: true, folder: "/srv/gabo-apps/jellyfin", binds: ["*"], rebind: true },
           syncthing: { installed: false, running: false, folder: "/srv/gabo-apps/syncthing" },
           "uptime-kuma": { installed: true, running: false, managed: true, folder: "/srv/gabo-apps/uptime-kuma", binds: ["192.168.1.20", "100.101.102.103"], rebind: false },
-          vaultwarden: { installed: false, running: false },
+          vaultwarden: { installed: true, running: false, external: { kind: "service", name: "vaultwarden.service" } },
           adguardhome: { installed: false, running: false },
           samba: { installed: true, running: true, service: "smbd.service", share: "\\\\homeserver\\share", user: "alex" },
           fail2ban: { installed: true, running: false, service: "fail2ban.service" },
