@@ -378,6 +378,26 @@ jobs:
           # virtual disks have no self-check: they are listed, and not taken for healthy or failing ones
           python3 -c 'import json; d = json.load(open("dh.json")); assert d["installed"] and d["disks"] and all(x["size"] and x["health"] in ("unknown", "good") for x in d["disks"]), d'
           systemctl --failed --no-legend | tee failed.txt; ! grep -q smart failed.txt
+      - name: Newer Docker images and the cleanup
+        run: |
+          H=(-K auth.cfg -H 'Content-Type: application/json')
+          wait_job() { for i in $(seq 1 600); do curl -fsS -K auth.cfg "$BASE/api/job" | grep -q '"status": "running"' || break; sleep 0.5; done; curl -fsS -K auth.cfg "$BASE/api/job" | tee job.json; echo; }
+          # an old image under the name of the newest: it must show as newer, one pulled just now must not
+          sudo docker pull -q nginx:1.25-alpine; sudo docker pull -q nginx:alpine; sudo docker pull -q alpine:3.20
+          sudo mkdir -p /opt/gsa-newer
+          printf 'services:\n  old:\n    image: nginx:alpine\n  new:\n    image: alpine:3.20\n    command: sleep 600\n' | sudo tee /opt/gsa-newer/compose.yaml
+          sudo docker tag nginx:1.25-alpine nginx:alpine
+          sudo docker compose -p gsanewer -f /opt/gsa-newer/compose.yaml up -d --pull never
+          curl -fsS -K auth.cfg "$BASE/api/image-updates?force=1" | tee newer.json; echo
+          python3 -c 'import json; d = json.load(open("newer.json")); assert "gsanewer-old-1" in d["newer"] and "gsanewer-new-1" not in d["newer"] + d["unknown"], d'
+          sudo docker compose -p gsanewer -f /opt/gsa-newer/compose.yaml down
+          # an image without a name goes, the ones with a name stay
+          printf 'FROM alpine:3.20\nRUN echo old > /x\n' | sudo docker build -q -t gsa-left - ; printf 'FROM alpine:3.20\nRUN echo new > /x\n' | sudo docker build -q -t gsa-left -
+          curl -fsS -K auth.cfg "$BASE/api/cleanup" | tee clean.json; echo
+          python3 -c 'import json; d = json.load(open("clean.json")); assert d["images"] and all(i["size"] for i in d["images"]), d'
+          curl -fsS "${H[@]}" -d '{}' "$BASE/api/cleanup"; wait_job; grep -q '"succeeded"' job.json
+          test -z "$(sudo docker image ls -q -f dangling=true)"; sudo docker image inspect gsa-left alpine:3.20 >/dev/null
+          curl -fsS -K auth.cfg "$BASE/api/cleanup" | python3 -c 'import json,sys; d = json.load(sys.stdin); assert not d["images"] and (d["blocked"] or not d["packages"]), d'
       - name: Two-step sign-in and the security overview (both optional)
         run: |
           H=(-K auth.cfg -H 'Content-Type: application/json')

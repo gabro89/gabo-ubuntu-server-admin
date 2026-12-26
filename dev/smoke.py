@@ -30,6 +30,8 @@ PAGES = [
     ("?lang=en#containers", "view-containers", "jellyfin"),
     ("?lang=en#settings", "view-settings", "Switching on remotely"),
     ("?lang=en#updates", "view-updates", "Automatic security updates are on"),
+    ("?lang=en&clean=1#updates", "view-updates", "2 replaced Docker images, up to 1.5 GB"),
+    ("?lang=en#apps", "view-apps", "Newer version available"),
     ("?lang=en#backup-card", "view-settings", "Back up now"),
     ("?lang=en&ok=1#overview", "view-overview", "Everything is fine"),
     ("?lang=en#overview", "view-overview", "The disk /mnt/media is 90% full"),

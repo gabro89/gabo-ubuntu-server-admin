@@ -47,11 +47,13 @@ function renderSummary() {
   const backupProblem = backupIssue();
   const updatesProblem = autoUpdatesIssue();
   const newer = Boolean(state.update && state.update.newer);
+  const images = ((state.containers && state.containers.containers) || []).filter((item) => hasNewerImage(item.name)).length;
   const rows = [
     backup && ["backup-card", "bk_title", backupProblem || !backup.enabled ? "warn" : "good",
       backupProblem ? t(`bk_issue_${backupProblem}`) : t(backup.enabled ? "bk_on" : "sum_backup_off")],
     state.autoUpdates && state.autoUpdates.available && ["auto-updates", "pkg_title", updatesProblem ? "warn" : "good",
       t(`au_title_${updatesProblem || "on"}`)],
+    images && ["containers", "ct_title", "warn", t("ct_newer_count", images)],
     state.status && ["app-card", "app_title", newer ? "warn" : "neutral", $("#app-status").textContent],
   ].filter(Boolean);
   $("#summary").innerHTML = rows.map(([target, title, level, text]) => `<a class="summary-row" href="#${target}">
@@ -173,7 +175,7 @@ async function loadStatus() {
   renderTwoFactor();
   startSystemPoll();
   showView();
-  await Promise.all([loadSystem(), loadServices(), loadTimers(), loadContainers(), loadPorts(), loadAutoUpdates(), loadPower(), loadBackup(), loadApps(), loadSecurity(), loadDiskHealth(), loadJob(), checkAppUpdate(false)]);
+  await Promise.all([loadSystem(), loadServices(), loadTimers(), loadContainers(), loadPorts(), loadAutoUpdates(), loadPower(), loadBackup(), loadApps(), loadSecurity(), loadDiskHealth(), loadImageUpdates(), loadJob(), checkAppUpdate(false)]);
 }
 
 function pollJob() {
@@ -260,7 +262,7 @@ async function jobFinished(job) {
     state.hiddenJob = "";
     renderJob();
   }
-  const packagesChanged = ["remove", "package-upgrade", "upgrade", "app-install", "app-remove"].includes(action);
+  const packagesChanged = ["remove", "package-upgrade", "upgrade", "app-install", "app-remove", "cleanup"].includes(action);
   const loads = [];
   if (packagesChanged || ["service", "check-updates"].includes(action)) loads.push(loadServices());
   if (packagesChanged || ["service", "container", "app-rebind"].includes(action)) loads.push(loadPorts(), loadContainers());
@@ -269,6 +271,7 @@ async function jobFinished(job) {
   if (action.startsWith("app-") || packagesChanged || ["service", "container"].includes(action)) loads.push(loadApps());
   if (action === "auto-updates" || action === "upgrade") loads.push(loadAutoUpdates());
   if (action === "disk-health-install") loads.push(loadDiskHealth(), loadServices(), loadTimers());
+  if ((action === "container" && job.args[0] === "update") || action === "app-install") loads.push(loadImageUpdates(true));
   if (action === "wol") loads.push(loadPower());
   if (action.startsWith("backup-")) loads.push(loadBackup(), loadTimers());
   if (action === "backup-restore") loads.push(loadApps(), loadContainers(), loadPorts());
@@ -361,6 +364,7 @@ $("#upgrade").addEventListener("click", async () => {
   if (!Array.isArray(state.packages)) return;
   if (await askConfirm(t("job_upgrade"), t("pkg_confirm", state.packages.length), t("pkg_install"))) await startJob("/api/upgrade");
 });
+onRefresh("#cleanup", cleanupServer);
 $("#check-app").addEventListener("click", () => checkAppUpdate(true));
 $("#update-app").addEventListener("click", selfUpdate);
 $("#update-badge").addEventListener("click", () => { window.location.hash = "#app-card"; });

@@ -76,6 +76,8 @@ JOB_LOCK = threading.Lock()
 JOB = None
 UPDATE_LOCK = threading.Lock()
 UPDATE = {"at": 0.0, "latest": None}
+IMAGES_LOCK = threading.Lock()
+IMAGES = {"at": 0.0, "answer": None}   # the containers with a newer image
 
 
 class ApiError(Exception):
@@ -311,6 +313,18 @@ def check_update(force=False):
         "newer": bool(latest and vtuple(latest) > vtuple(VERSION)),
         "selfupdate": self_update_ok(),
     }
+
+
+def image_updates(force=False):
+    """Asks the registries once a day whether the Docker programs have newer images; off with the update check."""
+    if not UPDATE_CHECK:
+        return {"newer": [], "unknown": []}
+    with IMAGES_LOCK:
+        age = time.time() - IMAGES["at"]
+        if (force and age > 5) or age > UPDATE_EVERY:
+            IMAGES["answer"] = json.loads(helper_call("image-updates", timeout=300))
+            IMAGES["at"] = time.time()
+        return IMAGES["answer"]
 
 
 def self_update_ok():
@@ -620,6 +634,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
             except (RuntimeError, OSError, subprocess.TimeoutExpired, json.JSONDecodeError) as exc:
                 raise ApiError(502, "helper_failed", str(exc))
             return self.send_json(200, container_web_schemes(answer))
+        if path == "/api/image-updates":
+            try:
+                return self.send_json(200, image_updates(query.get("force") == ["1"]))
+            except (RuntimeError, OSError, subprocess.TimeoutExpired, json.JSONDecodeError) as exc:
+                raise ApiError(502, "helper_failed", str(exc))
+        if path == "/api/cleanup":
+            try:
+                return self.send_json(200, json.loads(helper_call("cleanup-preview", timeout=300)))
+            except (RuntimeError, OSError, subprocess.TimeoutExpired, json.JSONDecodeError) as exc:
+                raise ApiError(502, "helper_failed", str(exc))
         if path == "/api/container-logs":
             name = (query.get("name") or [""])[0]
             if not CONTAINER_RE.fullmatch(name):
@@ -793,7 +817,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if not isinstance(wake, int) or isinstance(wake, bool) or not now + WAKE_MIN_SECONDS <= wake <= now + WAKE_MAX_SECONDS:
                 raise ApiError(400, "invalid_wake_time", "The wake time must be between 2 minutes and a year from now.")
             return self.send_json(202, create_job("shutdown", (str(wake),)))
-        if path in ("/api/reboot", "/api/shutdown", "/api/upgrade", "/api/check-updates"):
+        if path in ("/api/reboot", "/api/shutdown", "/api/upgrade", "/api/check-updates", "/api/cleanup"):
             return self.send_json(202, create_job(path.rsplit("/", 1)[1]))
         if path == "/api/wol":
             action = str(data.get("action", ""))

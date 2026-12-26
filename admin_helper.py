@@ -1,16 +1,20 @@
 #!/usr/bin/python3
 """Root-owned command broker. Only fixed administrative operations are accepted."""
 
+import concurrent.futures
 import contextlib
+import http.client
 import ipaddress
 import json
 import os
 import re
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import time
+import urllib.parse
 
 APP_UNIT = "gabo-server-admin.service"
 LOG_LINES = 200
@@ -22,6 +26,7 @@ TIMER_PROPERTIES = ("Id", "Description", "ActiveState", "UnitFileState", "NextEl
                     "Unit", "TimersCalendar", "TimersMonotonic")
 TIMER_SERVICE_PROPERTIES = ("Id", "ActiveState", "Result", "ExecMainStatus")
 DOCKER_PATHS = ("/usr/bin/docker", "/usr/local/bin/docker", "/snap/bin/docker")
+DOCKER_SOCKET = "/var/run/docker.sock"
 CONTAINER_ACTIONS = ("start", "stop", "restart", "update", "remove")
 COMPOSE_LABEL = "com.docker.compose.project."
 NO_NEWER_IMAGE = "There is no newer image."   # the page looks for this sentence (jobFinished in app.js)
@@ -869,6 +874,99 @@ def update_container(name):
     outcome = NO_NEWER_IMAGE if run(image_of, timeout=30).stdout.strip() == image else "Updated to a newer image."
     return "\n".join(part for part in (pulled.stdout, pulled.stderr, started.stdout, started.stderr, outcome)
                      if part.strip())[-12000:]
+
+
+def registry_digest(image):
+    """The digest the registry has now for an image name. Docker's own API asks for it, so mirrors work and no other
+    program (buildx) is needed; nothing is downloaded but the description. None: no answer (offline, private, limit)."""
+    if ":" not in image.rsplit("/", 1)[-1]:
+        image += ":latest"
+    connection = http.client.HTTPConnection("localhost")
+    try:
+        connection.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        connection.sock.settimeout(30)
+        connection.sock.connect(DOCKER_SOCKET)
+        connection.request("GET", "/distribution/{}/json".format(urllib.parse.quote(image, safe="/:")))
+        response = connection.getresponse()
+        return json.loads(response.read())["Descriptor"]["digest"] if response.status == 200 else None
+    except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError):
+        return None
+    finally:
+        connection.close()
+
+
+def image_updates():
+    """The Compose containers whose image name leads to a newer image in the registry than the one they run."""
+    docker = docker_binary()
+    ids = docker and run([docker, "ps", "-aq", "--filter", "label=com.docker.compose.project"], timeout=30).stdout.split()
+    if not ids:
+        return {"newer": [], "unknown": []}
+    rows = run([docker, "inspect", "--format", "{{.Name}}\t{{.Config.Image}}\t{{.Image}}", *ids], timeout=30).stdout
+    items = [line.lstrip("/").split("\t") for line in rows.splitlines()]
+    # a missing image is an error for docker, but it still prints the others
+    listing = subprocess.run([docker, "image", "inspect", "--format", "{{.Id}}\t{{json .RepoDigests}}", *{item[2] for item in items}],
+                             capture_output=True, text=True, timeout=30, check=False).stdout
+    present = {}
+    for line in listing.splitlines():
+        image_id, _, digests = line.partition("\t")
+        present[image_id] = {digest.rpartition("@")[2] for digest in json.loads(digests) or []}
+    # not the ones built here (no digest) or fixed to one image (name@sha256:…)
+    items = [item for item in items if present.get(item[2]) and "sha256:" not in item[1]]
+    names = sorted({item[1] for item in items})
+    with concurrent.futures.ThreadPoolExecutor(4) as pool:
+        latest = dict(zip(names, pool.map(registry_digest, names)))
+    return {"newer": sorted(name for name, image, image_id in items if latest[image] and latest[image] not in present[image_id]),
+            "unknown": sorted(name for name, image, _ in items if not latest[image])}
+
+
+# ------------------------------------------------------------------ cleanup: what updates and uninstalls leave behind
+KERNEL_PACKAGE = re.compile(r"^linux-image-(?:unsigned-)?\d")
+
+
+def unused_images(docker):
+    """Images without a name (an update took it over) that no container uses; what `docker image prune` removes."""
+    ids = run([docker, "ps", "-aq"], timeout=30).stdout.split()
+    used = set(run([docker, "inspect", "--format", "{{.Image}}", *ids], timeout=30).stdout.split()) if ids else set()
+    listing = run([docker, "image", "ls", "--no-trunc", "--filter", "dangling=true", "--format", "{{.ID}}\t{{.Repository}}\t{{.Size}}"],
+                  timeout=60).stdout
+    images = {}
+    for line in listing.splitlines():
+        image_id, name, size = line.split("\t")
+        if image_id not in used:
+            images[image_id] = {"name": image_id.split(":")[-1][:12] if name == "<none>" else name, "size": parse_size(size)}
+    return list(images.values())
+
+
+def unused_packages():
+    """What `apt autoremove` would remove. Old kernels may go, the running one and the base system may not."""
+    names = parse_simulated_removal(run([APT_GET, "-s", "-o", "Debug::NoLocking=1", "autoremove"], timeout=120).stdout)
+    running = os.uname().release
+    blocked = [name for name in blocked_removals(names, package_priorities(names))
+               if not KERNEL_PACKAGE.match(name) or name.endswith(running)]
+    size = 0
+    if names:
+        sizes = run(["/usr/bin/dpkg-query", "-W", "-f", "${Installed-Size}\n", *names], timeout=30).stdout
+        size = sum(int(line) * 1024 for line in sizes.split() if line.isdigit())
+    return {"packages": names, "packagesSize": size, "blocked": blocked}
+
+
+def cleanup_preview():
+    docker = docker_binary()
+    try:
+        images = unused_images(docker) if docker else []
+    except RuntimeError:   # Docker is stopped: the packages can still go
+        images = []
+    return {"images": images, **unused_packages()}
+
+
+def cleanup():
+    preview = cleanup_preview()
+    log = []
+    if preview["images"]:
+        log.append(run([docker_binary(), "image", "prune", "-f"], timeout=30 * 60).stdout)
+    if preview["packages"] and not preview["blocked"]:
+        log.append(run([APT_GET, "autoremove", "-y"], timeout=60 * 60).stdout)
+    return "\n".join(log)[-12000:]
 
 
 def container_logs(name):
@@ -2098,6 +2196,12 @@ def dispatch(args):
         return listening_ports()
     if args == ["containers"]:
         return containers()
+    if args == ["image-updates"]:
+        return image_updates()
+    if args == ["cleanup-preview"]:
+        return cleanup_preview()
+    if args == ["cleanup"]:
+        return cleanup()
     if len(args) == 2 and args[0] == "container-logs":
         return container_logs(args[1])
     if len(args) == 3 and args[0] == "container":

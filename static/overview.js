@@ -145,6 +145,33 @@ function renderPackages() {
   $("#upgrade").disabled = !Array.isArray(packages) || packages.length === 0;
 }
 
+/* ------------------------------------------------------------------ cleanup */
+/* first the list of what would go, then a confirmation */
+async function cleanupServer() {
+  let found;
+  try {
+    found = await request("/api/cleanup");
+  } catch (error) {
+    notify(error.message, true);
+    return;
+  }
+  const packages = found.blocked.length ? [] : found.packages;
+  if (!found.images.length && !found.packages.length) {
+    notify(t("cl_nothing"));
+    return;
+  }
+  const size = found.images.reduce((sum, image) => sum + image.size, 0);
+  const body = document.createElement("div");
+  body.innerHTML = [
+    found.images.length && `<p>${escapeHtml(t("cl_images", found.images.length, bytes(size)))}</p>${pkgList(found.images.map((image) => image.name))}`,
+    packages.length && `<p>${escapeHtml(t("cl_packages", packages.length, bytes(found.packagesSize)))}</p>${pkgList(packages)}`,
+    found.blocked.length && `<p class="error">${escapeHtml(t("cl_blocked"))}</p>${pkgList(found.blocked, "bad")}`,
+  ].filter(Boolean).join("");
+  const answer = askConfirm(t("cl_title"), body, t("cl_run"), true);
+  if (!found.images.length && !packages.length && body.isConnected) setConfirmEnabled(false);
+  if (await answer) await startJob("/api/cleanup");
+}
+
 /* ------------------------------------------------------------------ automatic security updates */
 const AU_STALE_DAYS = 7;
 

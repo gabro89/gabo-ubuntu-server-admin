@@ -356,11 +356,10 @@ async function removePackage(service) {
   setConfirmEnabled(false);
   try {
     const preview = await request(`/api/remove-preview?package=${encodeURIComponent(service.package)}`);
-    const list = (names, className) => `<ul class="pkg-list ${className}">${names.map((name) => `<li><code>${escapeHtml(name)}</code></li>`).join("")}</ul>`;
     if (preview.blocked.length) {
-      body.innerHTML = `<p class="error">${escapeHtml(t("rm_blocked"))}</p>${list(preview.blocked, "bad")}`;
+      body.innerHTML = `<p class="error">${escapeHtml(t("rm_blocked"))}</p>${pkgList(preview.blocked, "bad")}`;
     } else {
-      body.innerHTML = `<p>${escapeHtml(t("rm_list", preview.remove.length))}</p>${list(preview.remove, "")}
+      body.innerHTML = `<p>${escapeHtml(t("rm_list", preview.remove.length))}</p>${pkgList(preview.remove)}
         <p class="muted">${escapeHtml(t("rm_note"))}</p>`;
       if (body.isConnected) setConfirmEnabled(true);   // not when another question is open by now
     }

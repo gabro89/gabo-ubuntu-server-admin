@@ -6,6 +6,10 @@
 
 - **New: disk health.** The overview shows what each disk reports about itself (SMART): healthy, has errors or failing, with
   its temperature, age and wear, and warns at the top before a disk fails. One button installs `smartmontools` for it.
+- **New: Docker programs show when there is a newer version** (asked for once a day). It is still installed only when you
+  press Update. Turning off the update check (`GSA_UPDATE_CHECK=0`) turns this off too.
+- **New: Cleanup** under System → Ubuntu updates: lists the replaced Docker images, old kernels and packages nothing needs any
+  more, with their size, and removes them after a confirmation.
 
 ## 0.19.0 – 2026-12-26
 

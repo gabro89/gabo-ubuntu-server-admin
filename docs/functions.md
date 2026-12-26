@@ -13,6 +13,7 @@ What every button runs on the server, what stays afterwards, and its limits. Eve
 | Disk health | `smartctl -H -A` for each disk when the page opens; the button installs `smartmontools` | does not wake a sleeping disk; disks behind a RAID card, in some USB cases and in virtual machines do not report; a disk can also fail without a sign | partly (virtual disks only) |
 | Check for updates (Ubuntu) | `apt-get update`, then a simulated upgrade | the list shows what *Install updates* would install, new kernels too | no |
 | Install updates | `apt-get --with-new-pkgs upgrade`, changed settings files are kept | not a release upgrade (22.04 → 24.04); it says when a restart is needed | no |
+| Cleanup | lists the Docker images that an update replaced and no container uses, and the packages nothing needs any more; after a confirmation `docker image prune` and `apt-get autoremove` | the running kernel and the base system stay; the image sizes are an upper limit, because images share parts; volumes and data folders are not touched | yes |
 | Automatic security updates | sets `/etc/apt/apt.conf.d/20auto-upgrades` and the `apt-daily` timers | installs `unattended-upgrades` if missing; does not cover Docker programs | yes |
 | Application update | installs the newest signed release of this panel | a failed update goes back to the previous version | yes |
 | Wake-on-LAN | `ethtool … wol g`, and a small service that repeats it at boot | one network card; the BIOS must allow it too | partly |
@@ -38,7 +39,8 @@ What every button runs on the server, what stays afterwards, and its limits. Eve
 | Function | What it does | Good to know | CI |
 |---|---|---|---|
 | Start, Stop, Restart, Log | the same `docker` commands | | yes |
-| Update | `docker compose pull` and `up -d` for that service | only for Compose containers whose compose file is on the server; the last line says whether there was a newer image; the old image stays on the disk (`docker image prune` removes it) | yes |
+| Update | `docker compose pull` and `up -d` for that service | only for Compose containers whose compose file is on the server; the last line says whether there was a newer image; the old image stays on the disk until a *Cleanup* | yes |
+| Newer version available | once a day, asks each image's registry (through Docker) whether its name leads to another image now; nothing is downloaded or installed | only Compose containers; an image with a fixed version (`:10.9.11`) shows nothing when `:10.10` comes out; off when the update check is off | yes |
 | Delete | `docker rm -f` | the image and the volumes stay | yes |
 | Ports | `ss -ltnp`, and a short request to see which ones are web pages | TCP only | yes |
 
@@ -58,7 +60,7 @@ What every button runs on the server, what stays afterwards, and its limits. Eve
 | Function | What it does | Good to know | CI |
 |---|---|---|---|
 | Install | the Ubuntu package, or a `compose.yaml` in the program's folder and `docker compose up -d` | installs Docker if it is missing; an edited older compose file is kept as `.bak-<time>` | 5 of 8 programs |
-| Update | Docker: as for containers; package: as for services | for Docker programs nothing tells in advance that there is a newer version | Docker |
+| Update | Docker: as for containers; package: as for services | the button is green when there is a newer version | Docker |
 | Start | starts the stopped container or service | | no |
 | Home network only | moves the program's ports to the server's current addresses | shown when the server's address changed, or for programs installed before 0.16 | yes |
 | Installed another way | shown as installed, with Open and Start | found by service name, container image or name; a program started by hand is not seen | yes |

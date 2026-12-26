@@ -307,6 +307,7 @@ button.svc-name[aria-expanded="true"] .svc-arrow { transform: rotate(90deg); }
 .app-summary { font-weight: 550; }
 .app-details { color: var(--muted); font-size: .875rem; }
 .app-note { padding: 9px 12px; border-radius: 10px; background: var(--accent-tint); font-size: .8125rem; }
+.app-note.good { background: var(--green-tint); color: var(--green); }
 .app-note.warn { background: var(--yellow-tint); color: var(--yellow); }
 .app-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: auto; padding-top: 6px; }
 .app-site { margin-left: auto; font-size: .8125rem; }

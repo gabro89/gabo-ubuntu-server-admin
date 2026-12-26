@@ -12,7 +12,7 @@
      after 1.5 s:  q=<text> search services · chip=<n> click a filter chip · open=<unit> open its details ·
                    rm=1 uninstall dialog · sysshow=1 show system services · install=<name> install a program ·
                    log=1 first log · aulog=1 automatic-update log · shutdown=1 (&wake=1) shutdown dialog ·
-                   twofa=1 switch on two-step sign-in ·
+                   twofa=1 switch on two-step sign-in · clean=1 what a cleanup would remove ·
                    bkbtn=<n> press a button of the backup card ·
                    scroll=<px>
    A script error shows up as the page title "ERR …" (dev/smoke.py looks for it). */
@@ -174,6 +174,9 @@
                 dnsName: "homeserver.tail1234.ts.net", certDomains: true, https: TS_MODE === "on" ? "on" : "off",
                 httpsUrl: TS_MODE === "on" ? "https://homeserver.tail1234.ts.net" : "" },
           docker: { installed: true, running: true } }
+      : path.startsWith("/api/image-updates") ? { newer: new URLSearchParams(location.search).get("ok") ? [] : ["jellyfin"], unknown: [] }
+      : path.startsWith("/api/cleanup") ? { images: [{ name: "jellyfin/jellyfin", size: 1.2e9 }, { name: "louislam/uptime-kuma", size: 4.4e8 }],
+          packages: ["linux-image-6.8.0-45-generic", "linux-modules-6.8.0-45-generic", "libflashrom1"], packagesSize: 1.9e8, blocked: [] }
       : path.startsWith("/api/remove-preview") ? { package: "samba", remove: ["samba", "samba-vfs-modules", "samba-dsdb-modules"], blocked: [] }
       : path.startsWith("/api/logs") ? { unit: "backup-nas.service", log: MOCK_LOG }
       : path.startsWith("/api/system") ? MOCK_SYSTEM
@@ -199,6 +202,7 @@
     if (QS.get("install")) [...document.querySelectorAll(".app-card")].find((c) => c.querySelector("h4").textContent.includes(QS.get("install"))).querySelector(".app-actions .button").click();
     if (QS.get("aulog")) [...document.querySelectorAll("#auto-updates .button")].find((b) => /Napló|Log/.test(b.textContent)).click();
     if (QS.get("twofa")) document.querySelector("#twofa-toggle").click();
+    if (QS.get("clean")) document.querySelector("#cleanup").click();
     if (QS.get("bkbtn")) [...document.querySelectorAll("#backup-info .button")][Number(QS.get("bkbtn"))].click();
     if (QS.get("scroll")) window.scrollTo(0, Number(QS.get("scroll")));
     if (QS.get("shutdown")) { document.querySelector("#shutdown").click(); if (QS.get("wake")) document.querySelector("#wake-on").click(); }

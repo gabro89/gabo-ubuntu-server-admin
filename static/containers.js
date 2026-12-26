@@ -14,6 +14,10 @@ function containerState(item) {
   return ["neutral", t("ct_stopped")];
 }
 
+const hasNewerImage = (name) => state.imageUpdates.newer.includes(name);
+/* green when the registry has a newer image; without one it still works, e.g. for a registry that did not answer */
+const updateButton = (name) => actionButton(t("act_update"), hasNewerImage(name) ? "good-button" : "secondary", () => updateContainer({ name }));
+
 /* shown instead of the containers, and above the programs that run in them */
 function dockerStopped() {
   const box = document.createElement("div");
@@ -52,6 +56,7 @@ function renderContainers() {
     return;
   }
   $("#ct-summary").textContent = t("ct_summary", list.filter((item) => item.state === "running").length, list.length);
+  if (state.imageUpdates.unknown.length) $("#ct-summary").textContent += ` ${t("ct_unknown_newer", state.imageUpdates.unknown.join(", "))}`;
   const wrap = document.createElement("div");
   wrap.className = "table-wrap";
   const table = document.createElement("table");
@@ -98,7 +103,8 @@ function containerRow(item) {
     ? `<span class="usage">${stats.cpu == null ? "—" : `${number(stats.cpu)} %`}</span><small>${stats.memory ? bytes(stats.memory) : "—"}</small>`
     : '<span class="muted">—</span>';
   row.innerHTML = `<td><div class="svc-name"><strong title="${escapeHtml(item.name)}">${escapeHtml(item.name)}</strong></div>
-      <small title="${escapeHtml(item.image)}">${escapeHtml(item.image)}</small></td>
+      <small title="${escapeHtml(item.image)}">${escapeHtml(item.image)}</small>
+      ${hasNewerImage(item.name) ? `<span class="badge good">${escapeHtml(t("ct_newer"))}</span>` : ""}</td>
     <td><span class="badge ${stateClass}">${escapeHtml(stateText)}</span>
       <small title="${escapeHtml(restart)}">${escapeHtml(item.status)}${item.restart && item.restart !== "no" ? " · ↻" : ""}</small></td>
     <td>${usage}</td>`;
@@ -117,7 +123,7 @@ function containerRow(item) {
   actions.className = "service-actions";
   actionsCell.append(actions);
   const running = ["running", "restarting", "paused"].includes(item.state);
-  if (item.project) actions.append(actionButton(t("act_update"), "secondary", () => updateContainer(item)));
+  if (item.project) actions.append(updateButton(item.name));
   for (const action of running ? ["restart", "stop"] : ["start"]) {
     actions.append(actionButton(t(`act_${action}`), "secondary", () => runContainerAction(action, item.name)));
   }
@@ -156,6 +162,15 @@ async function loadContainers() {
   renderContainers();
   renderApps();         // the address of a program in a container of its own
   renderPorts();   // docker-proxy rows show the container name
+}
+
+/* whether the registries have newer images; asked for once a day, or again after an update */
+async function loadImageUpdates(force = false) {
+  try {
+    state.imageUpdates = await request(`/api/image-updates${force ? "?force=1" : ""}`);
+  } catch { return; }   // only a hint: the update buttons work without it
+  renderContainers();
+  renderApps();
 }
 
 async function runContainerAction(action, name) {

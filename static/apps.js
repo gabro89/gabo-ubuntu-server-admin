@@ -89,6 +89,7 @@ function appCard(app) {
     <p class="app-details">${escapeHtml(text.details)}</p>
     ${status.external ? `<p class="app-note">ℹ ${escapeHtml(t("app_external"))}</p>` : ""}
     ${text.note && !status.external ? `<p class="app-note">ℹ ${escapeHtml(text.note)}</p>` : ""}
+    ${status.managed && hasNewerImage(app.id) ? `<p class="app-note good">↑ ${escapeHtml(t("ct_newer"))}</p>` : ""}
     ${status.rebind ? `<p class="app-note warn">⚠ ${escapeHtml(t(status.binds && status.binds.includes("*") ? "app_rebind_all" : "app_rebind_moved"))}</p>` : ""}
     ${facts.length ? `<dl class="facts">${facts.map(([label, value]) => `<dt>${escapeHtml(label)}</dt><dd><code>${escapeHtml(value)}</code></dd>`).join("")}</dl>` : ""}`;
   const actions = document.createElement("div");
@@ -120,10 +121,9 @@ function appCard(app) {
           : app.kind === "docker" ? runContainerAction("start", status.external ? status.external.name : app.id)
             : runServiceAction("start", status.service))));
     }
-    // a package shows the button when there is a newer one; for an image that turns out only when it is asked for
     const service = app.kind === "apt" && (state.services || []).find((item) => item.package === app.id && item.newVersion);
     if (service) actions.append(actionButton(t("act_update_to", service.newVersion), "good-button", () => upgradePackage(service)));
-    if (status.managed) actions.append(actionButton(t("act_update"), "secondary", () => updateContainer({ name: app.id })));
+    if (status.managed) actions.append(updateButton(app.id));
     if (status.rebind) actions.append(actionButton(t("app_rebind"), "primary", () => rebindApp(app)));
     if (!status.external) actions.append(actionButton(t("app_remove"), "danger-outline", () => removeApp(app)));
   }

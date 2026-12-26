@@ -31,6 +31,7 @@ const state = {
   portsError: "",
   containers: null,      // /api/containers answer
   containersError: "",
+  imageUpdates: { newer: [], unknown: [] },   // /api/image-updates answer: container names
   timers: null,          // /api/timers answer
   timersError: "",
   apps: null,            // /api/apps answer: {id: {installed, running, …}}
@@ -206,6 +207,8 @@ function askConfirm(title, body, okLabel, danger = false) {
 function setConfirmEnabled(enabled) {
   $("#confirm-ok").disabled = !enabled;
 }
+
+const pkgList = (names, className = "") => `<ul class="pkg-list ${className}">${names.map((name) => `<li><code>${escapeHtml(name)}</code></li>`).join("")}</ul>`;
 
 /* ------------------------------------------------------------------ times and numbers */
 /* "in 14 hours", "2 days ago" */

@@ -137,7 +137,7 @@ Commands that need root ask for sudo by themselves. Settings are stored in `/etc
   listen only on the home network address, the Tailscale address and 127.0.0.1 (Docker opens published ports past
   ufw, so a port on every address would be open to the internet on a server with a public address). Until you finish a
   program's own first setup, anyone on the home network can do it instead of you, so do it right after installing.
-  **Update** on a program's card installs its newer version, or says that there is none.
+  A program's card shows when there is a newer version; it is installed only when you press **Update**.
 - **System status**: CPU use and load, memory, swap, uptime, temperature, and how full each disk is
   (yellow above 80 %, red above 90 %). It refreshes every 10 seconds while the page is open.
 - **Docker containers** (the tab shows when Docker is installed): state and health, CPU and memory, published ports with
@@ -158,6 +158,8 @@ Commands that need root ask for sudo by themselves. Settings are stored in `/etc
 - Starts, stops, restarts, enables or disables a service (the last two in its details). The app's own service is protected.
 - Checks the Ubuntu package repositories and installs the available upgrades, new kernels too (`apt-get upgrade --with-new-pkgs`,
   not a distribution upgrade).
+- **Cleanup**: shows which replaced Docker images, old kernels and unneeded packages can go and how much space they take,
+  and removes them after a confirmation.
 - **Automatic security updates** (`unattended-upgrades`): whether they are on, when they last ran and what they installed,
   and their log. When they are off, have failed or have not run for a week, the overview warns; one button switches
   them on (installs the package if needed, sets `/etc/apt/apt.conf.d/20auto-upgrades`, enables the apt-daily timers).
