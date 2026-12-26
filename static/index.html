@@ -6,6 +6,7 @@
   <meta name="color-scheme" content="light dark">
   <title>Gabo Ubuntu Server Admin</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <script src="/theme.js"></script>
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
@@ -16,10 +17,7 @@
       </div>
       <div class="topbar-actions">
         <button id="update-badge" class="badge-button hidden" type="button"></button>
-        <div id="login-lang" class="lang-switch" role="group" data-i18n-title="language">
-          <button type="button" data-lang="hu">HU</button>
-          <button type="button" data-lang="en">EN</button>
-        </div>
+        <select id="login-lang" class="lang-select" data-i18n-title="language"></select>
         <button id="logout" class="button secondary hidden" type="button" data-i18n="sign_out">Sign out</button>
       </div>
     </header>
@@ -167,11 +165,19 @@
         <div id="security-info" class="auto-updates hidden"></div>
       </section>
 
-      <section class="card" id="language-card">
-        <h2 data-i18n="language">Language</h2>
-        <div class="lang-switch" role="group" data-i18n-title="language">
-          <button type="button" data-lang="hu">Magyar</button>
-          <button type="button" data-lang="en">English</button>
+      <section class="card" id="appearance-card">
+        <h2 data-i18n="appearance">Appearance</h2>
+        <div class="setting-row">
+          <strong data-i18n="language">Language</strong>
+          <select class="lang-select" data-i18n-title="language"></select>
+        </div>
+        <div class="setting-row">
+          <strong data-i18n="theme">Theme</strong>
+          <div class="switch" role="group" data-i18n-title="theme">
+            <button type="button" data-theme="auto" data-i18n="theme_auto">Automatic</button>
+            <button type="button" data-theme="light" data-i18n="theme_light">Light</button>
+            <button type="button" data-theme="dark" data-i18n="theme_dark">Dark</button>
+          </div>
         </div>
       </section>
       </div>
@@ -285,6 +291,12 @@
     <footer><span id="version"></span><span data-i18n="footer_note">Use it only on your home network.</span></footer>
   </main>
   <script src="/i18n.js" defer></script>
+  <script src="/lang-en.js" defer></script>
+  <script src="/lang-hu.js" defer></script>
+  <script src="/lang-de.js" defer></script>
+  <script src="/lang-es.js" defer></script>
+  <script src="/lang-fr.js" defer></script>
+  <script src="/lang-it.js" defer></script>
   <script src="/catalog.js" defer></script>
   <script src="/core.js" defer></script>
   <script src="/services.js" defer></script>

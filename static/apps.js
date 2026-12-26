@@ -1,7 +1,7 @@
 "use strict";
 /* Recommended programs view. */
 
-const appText = (app) => app[LANG] || app.en;
+const appText = (app) => t("apps")[app.id];
 const appById = (id) => APP_CATALOG.find((app) => app.id === id);
 
 /* the address of a program's web page, once it runs. AdGuard Home's port depends on its setup, so there the one that

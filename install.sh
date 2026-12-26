@@ -10,7 +10,7 @@
 #   Non-interactive (the first install needs GSA_PASSWORD or GSA_PASSWORD_HASH in the environment):
 #     sudo GSA_PASSWORD='a long password' bash install.sh --yes --lang en --port 28100
 #
-#   Options: --yes  --lang hu|en  --port N  --no-update-check
+#   Options: --yes  --lang en|hu|de|es|fr|it  --port N  --no-update-check
 #            --auto-update / --no-auto-update   (install new app versions by itself every night, 4–5 am)
 #            --apply      (rewrite the service from the saved settings, no questions – used by "gabo-server-admin update")
 #            --password   (only change the password)
@@ -81,10 +81,11 @@ else
   B="" D="" G="" Y="" R="" C="" N=""
 fi
 L=en
-case "${OPT_LANG:-}" in hu|en) L="$OPT_LANG" ;; esac
+# the wizard speaks Hungarian and English; the page (GSA_LANG) more languages
+[ "${OPT_LANG:-}" = hu ] && L=hu
 if [ -z "${OPT_LANG:-}" ]; then
   if [ -r "$ENV_FILE" ] && grep -q '^GSA_LANG=hu' "$ENV_FILE" 2>/dev/null; then L=hu
-  elif [ -r "$ENV_FILE" ] && grep -q '^GSA_LANG=en' "$ENV_FILE" 2>/dev/null; then L=en
+  elif [ -r "$ENV_FILE" ] && grep -q '^GSA_LANG=.' "$ENV_FILE" 2>/dev/null; then L=en
   else case "${LANG:-}${LC_ALL:-}" in hu*|*hu_HU*) L=hu ;; esac
   fi
 fi
@@ -220,6 +221,8 @@ if [ "$MODE" = apply ] && [ "$INSTALLED" = 0 ]; then
 fi
 
 # ------------------------------------------------------------------ language
+PAGE_LANGS=(hu en de es fr it)
+PAGE_LANG=""   # the one chosen below
 if [ "$MODE" = wizard ]; then
   hv="$(cat "${SRC:-$DEST}/VERSION" 2>/dev/null || true)"
   hdr=("${B}Gabo Ubuntu Server Admin${N}${hv:+  ${D}v$hv${N}}" "Telepítő varázsló · Setup wizard")
@@ -229,8 +232,11 @@ if [ "$MODE" = wizard ]; then
   echo
   if [ -z "$OPT_LANG" ] && [ "$ASSUME_YES" = 0 ]; then
     printf '%sNyelv / Language%s\n' "$B" "$N" >/dev/tty
-    choose li "$([ "${CUR_LANG:-$L}" = hu ] && echo 1 || echo 2)" "Magyar" "English"
-    [ "$li" = 1 ] && L=hu || L=en
+    def=2
+    for i in "${!PAGE_LANGS[@]}"; do if [ "${PAGE_LANGS[$i]}" = "${CUR_LANG:-$L}" ]; then def=$((i + 1)); fi; done
+    choose li "$def" "Magyar" "English" "Deutsch (page only)" "Español (page only)" "Français (page only)" "Italiano (page only)"
+    PAGE_LANG="${PAGE_LANGS[$((li - 1))]}"
+    [ "$PAGE_LANG" = hu ] && L=hu || L=en
   fi
   say "Enterrel elfogadod a [zárójelben] lévő alapértéket." \
       "Press Enter to accept the default shown in [brackets]."
@@ -579,8 +585,7 @@ if [ "$MODE" = password ]; then
 fi
 
 # ------------------------------------------------------------------ questions
-NEW_LANG="${OPT_LANG:-${CUR_LANG:-$L}}"
-[ "$MODE" = wizard ] && [ -z "$OPT_LANG" ] && NEW_LANG="$L"
+NEW_LANG="${OPT_LANG:-${PAGE_LANG:-${CUR_LANG:-$L}}}"
 NEW_PORT="${OPT_PORT:-${CUR_PORT:-$DEFAULT_PORT}}"
 # a first install is for the home network: every address, plain HTTP in the browser (--host 127.0.0.1 --https for an
 # HTTPS reverse proxy instead); run again, the wizard keeps what was set
@@ -664,7 +669,7 @@ valid_port "$NEW_PORT" || die "Érvénytelen port: $NEW_PORT" "Invalid port: $NE
 case "$NEW_HTTPS" in 0|1) ;; *) NEW_HTTPS=1 ;; esac
 case "$NEW_UPD" in 0|1) ;; *) NEW_UPD=1 ;; esac
 case "$NEW_AUTO" in 0|1) ;; *) NEW_AUTO=0 ;; esac
-case "$NEW_LANG" in hu|en) ;; *) NEW_LANG=en ;; esac
+case " ${PAGE_LANGS[*]} " in *" $NEW_LANG "*) ;; *) NEW_LANG=en ;; esac
 L="$NEW_LANG"
 
 if [ "$MODE" = wizard ]; then

@@ -44,7 +44,8 @@ COOKIE_SECURE = os.environ.get("GSA_COOKIE_SECURE", "1") != "0"
 ALLOWED_HOSTS = frozenset(name.lower().rstrip(".") for name in re.split(r"[\s,]+", os.environ.get("GSA_ALLOWED_HOSTS", ""))
                           if name)
 ENV_FILE = "/etc/gabo-server-admin.env"
-LANG = os.environ.get("GSA_LANG", "en") if os.environ.get("GSA_LANG") in ("en", "hu") else "en"
+LANGUAGES = ("en", "hu", "de", "es", "fr", "it")   # each has a static/lang-XX.js
+LANG = os.environ.get("GSA_LANG", "en") if os.environ.get("GSA_LANG") in LANGUAGES else "en"
 UPDATE_CHECK = os.environ.get("GSA_UPDATE_CHECK", "1").strip().lower() not in ("0", "no", "false", "off")
 REPO = os.environ.get("GSA_REPO", "gabro89/gabo-ubuntu-server-admin").strip()
 STATE_DIR = Path(os.environ.get("GSA_STATE_DIR", "/var/lib/gabo-server-admin"))
@@ -59,10 +60,11 @@ MAX_BODY = 16 * 1024
 MAX_CONNECTIONS = 40   # at once from one address; a browser opens about 6
 UPDATE_EVERY = 24 * 60 * 60
 # the page's scripts, in the order index.html loads them (app.js last: it starts the page)
-SCRIPTS = ("i18n", "catalog", "core", "services", "timers", "overview", "ports", "containers", "apps", "backup", "security", "logs", "app")
+SCRIPTS = ("i18n", *("lang-" + code for code in LANGUAGES), "catalog", "core", "services", "timers", "overview", "ports", "containers", "apps", "backup", "security", "logs", "app")
 STATIC_FILES = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
+    "/theme.js": ("theme.js", "text/javascript; charset=utf-8"),   # in the head, before the page is drawn
     "/favicon.svg": ("favicon.svg", "image/svg+xml"),
     **{"/{}.js".format(name): ("{}.js".format(name), "text/javascript; charset=utf-8") for name in SCRIPTS},
 }

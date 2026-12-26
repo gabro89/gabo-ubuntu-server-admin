@@ -81,17 +81,30 @@ async function request(path, options = {}) {
 
 const post = (path, payload) => request(path, { method: "POST", body: JSON.stringify(payload || {}) });
 
-/* ------------------------------------------------------------------ language */
+/* ------------------------------------------------------------------ language and theme */
+let LANG = pickLang(null);
+
 function setLang(lang, persist) {
   if (!I18N[lang]) return;
   LANG = lang;
   if (persist) storeLang(lang);
-  for (const button of document.querySelectorAll("[data-lang]")) {
-    button.classList.toggle("active", button.dataset.lang === LANG);
-    button.setAttribute("aria-pressed", String(button.dataset.lang === LANG));
+  for (const select of document.querySelectorAll(".lang-select")) {
+    if (!select.options.length) select.append(...Object.entries(LANGS).map(([code, name]) => new Option(name, code)));
+    select.value = LANG;
   }
   applyI18n();
   renderAll();
+}
+
+function setTheme(choice, persist) {
+  if (persist) {
+    try { localStorage.setItem("gsa.theme", choice); } catch { /* private mode: until a reload */ }
+  }
+  applyTheme(choice);
+  for (const button of document.querySelectorAll("[data-theme]")) {
+    button.classList.toggle("active", button.dataset.theme === choice);
+    button.setAttribute("aria-pressed", String(button.dataset.theme === choice));
+  }
 }
 
 /* ------------------------------------------------------------------ page */
@@ -230,7 +243,7 @@ function clockTime(seconds) {
     : { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 }
 
-const locale = () => (LANG === "hu" ? "hu-HU" : "en-US");
+const locale = () => (LANG === "en" ? "en-US" : LANG);
 const number = (value, digits = 1) => new Intl.NumberFormat(locale(), { maximumFractionDigits: digits }).format(value);
 
 function bytes(value) {

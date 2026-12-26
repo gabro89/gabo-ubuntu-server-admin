@@ -21,6 +21,7 @@ What every button runs on the server, what stays afterwards, and its limits. Eve
 | Backups: Restore | unpacks one program (and starts it) or the shared folder | the present data is moved to `….before-restore-<time>`; delete that by hand; a damaged archive is refused before anything changes | yes |
 | Two-step sign-in (optional) | asks for the 6-digit code of an authenticator app after the password; the key is in `/var/lib/gabo-server-admin/totp.json` | off by default; the clocks must be right; no QR code, the key is typed or opened on the phone; lost phone: `sudo gabo-server-admin 2fa-off` | yes |
 | Security overview (optional) | reads sshd's journal of the last 7 days, `fail2ban-client status sshd` and `ufw status` | off by default, per browser; changes nothing | partly |
+| Language, Theme | stored in this browser only | until one is chosen: the language set at installation, and the device's light or dark setting; the output of tasks and logs stays English | yes |
 | Restart, Shut down | `systemctl reboot` / `poweroff`, with a wake time first `rtcwake` | the wake alarm depends on the motherboard | no |
 
 ## Services and timers

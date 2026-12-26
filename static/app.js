@@ -314,8 +314,11 @@ $("#logout").addEventListener("click", async () => {
   }
 });
 
-for (const button of document.querySelectorAll("[data-lang]")) {
-  button.addEventListener("click", () => setLang(button.dataset.lang, true));
+for (const select of document.querySelectorAll(".lang-select")) {
+  select.addEventListener("change", () => setLang(select.value, true));
+}
+for (const button of document.querySelectorAll("[data-theme]")) {
+  button.addEventListener("click", () => setTheme(button.dataset.theme, true));
 }
 onRefresh("#refresh-services", loadServices);
 onRefresh("#refresh-ports", loadPorts);
@@ -370,6 +373,7 @@ $("#update-app").addEventListener("click", selfUpdate);
 $("#update-badge").addEventListener("click", () => { window.location.hash = "#app-card"; });
 
 setLang(LANG, false);
+setTheme(themeChoice(), false);
 loadStatus().catch((error) => {
   if (error.status !== 401) notify(error.message, true);
 });

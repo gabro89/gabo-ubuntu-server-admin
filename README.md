@@ -30,7 +30,8 @@ sudo bash gabo-ubuntu-server-admin/install.sh
 
 The **setup wizard** asks a few questions. Press Enter to accept the default for each one:
 
-1. **Language** of the wizard and the default language of the UI
+1. **Language**: the default language of the UI (English, Hungarian, German, Spanish, French or Italian; the wizard itself
+   speaks English and Hungarian)
 2. **Port**, default **28100**. The wizard checks that the port is free and suggests another one if it isn't.
 3. **Password**, at least 8 characters, stored as a PBKDF2 hash, never in plain text
 4. **Updates**: whether the UI should tell you when a new version is out, and allow updating from there.
@@ -129,7 +130,7 @@ Commands that need root ask for sudo by themselves. Settings are stored in `/etc
 
 - The menu has four items, on phones at the bottom of the screen: **Overview** (warnings, system status, backup and updates at
   a glance), **Programs** (installed and recommended programs, Docker containers), **System** (services, timers, ports,
-  Ubuntu updates) and **Settings** (backups, this app's update, switching on remotely, language). A red number counts what
+  Ubuntu updates) and **Settings** (backups, this app's update, switching on remotely, language and theme). A red number counts what
   failed there, and the overview lists those failures with a link.
 - **Programs** page: Jellyfin, Samba share, Syncthing, Tailscale, AdGuard Home, Uptime Kuma,
   Vaultwarden and Fail2ban, installed with one click (Ubuntu packages or Docker containers with their data in
@@ -176,7 +177,8 @@ Commands that need root ask for sudo by themselves. Settings are stored in `/etc
   alarm, `rtcwake`). Waking needs another device on the home network (a phone app, the router, another machine), and
   Wake-on-LAN has to be allowed in the BIOS too.
 - Shows when a new app version is out, and updates itself from the UI.
-- English and Hungarian interface.
+- In English, Hungarian, German, Spanish, French and Italian, with a light and a dark theme (Settings → Appearance; by
+  default it follows the device). Each browser remembers its own choice.
 - **Optional, off by default** (Settings → Security): two-step sign-in with an authenticator app, and an overview of failed
   SSH sign-ins, blocked addresses and the firewall.
 - Sign-ins survive restarts and updates; repeated wrong passwords are blocked for 15 minutes.
@@ -218,7 +220,7 @@ Python 3 and Node.js are needed only to run the local checks.
 python3 -m unittest discover -s tests -v
 python3 -m py_compile server.py admin_helper.py packages.py sysinfo.py
 for f in static/*.js; do node --check "$f"; done
-node tests/check_i18n.js       # both languages have the same keys, and every key the page uses exists
+node tests/check_i18n.js       # every language has every text, and every key the page uses exists
 for f in *.sh; do bash -n "$f"; done
 ```
 
@@ -265,7 +267,7 @@ check sign-in, layout, translations and API error handling.
 | `admin_helper.py` | the root-owned helper with the fixed list of operations |
 | `packages.py` | package facts for the services list: version, description, available update, base system or installed |
 | `sysinfo.py` | system status (CPU, memory, disks…) and which listening ports are web pages |
-| `static/` | the UI (HTML, JS, CSS, icon) without frameworks or a build step: `core.js` (shared), one script per view (`services.js`, `timers.js`, `overview.js`, `ports.js`, `containers.js`, `apps.js`, `logs.js`), `app.js` (starts the page, loaded last); translations in `i18n.js`, the recommended programs in `catalog.js`. A new script goes in `SCRIPTS` in `server.py` and in `index.html`, in the same order (a test checks it) |
+| `static/` | the UI (HTML, JS, CSS, icon) without frameworks or a build step: `core.js` (shared), one script per view (`services.js`, `timers.js`, `overview.js`, `ports.js`, `containers.js`, `apps.js`, `logs.js`), `app.js` (starts the page, loaded last); translations in `lang-XX.js` ([how to add a language](docs/translating.md)), the recommended programs in `catalog.js`, the light and dark theme in `theme.js`. A new script goes in `SCRIPTS` in `server.py` and in `index.html`, in the same order (a test checks it) |
 | `install.sh` | setup wizard / reinstall as a systemd service |
 | `gabo-server-admin.sh` | the `gabo-server-admin` management command (update, status, config…) |
 | `VERSION`, `CHANGELOG.md` | version number and change history |

@@ -1,6 +1,6 @@
 /* ------------------------------------------------------------------ colours and materials */
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
   --bg: #f2f2f7;
   --panel: #fff;
   --fill: #f2f2f7;             /* quiet surfaces on a panel: tiles, inputs, secondary buttons */
@@ -26,29 +26,28 @@
   --mono: .8rem/1.5 ui-monospace, SFMono-Regular, "Cascadia Mono", Consolas, monospace;
   --ease: cubic-bezier(.22, 1, .36, 1);   /* settles without overshoot, like a critically damped spring */
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #0e0e10;
-    --panel: #1c1c1f;
-    --fill: #2a2a2e;
-    --fill-press: #3a3a40;
-    --glass: rgba(40, 40, 44, .72);
-    --line: rgba(235, 235, 245, .14);
-    --text: #f5f5f7;
-    --muted: #a6a6ad;
-    --accent: #6cb2ff;
-    --accent-tint: rgba(108, 178, 255, .14);
-    --green: #6fdc8c;
-    --green-tint: rgba(80, 200, 110, .16);
-    --green-bar: #3fc463;
-    --yellow: #ffd166;
-    --yellow-tint: rgba(255, 200, 60, .15);
-    --yellow-bar: #f5b92e;
-    --red: #ff8f88;
-    --red-tint: rgba(255, 90, 80, .15);
-    --shadow: none;
-    --shadow-float: 0 16px 48px rgba(0, 0, 0, .6), 0 0 0 1px rgba(255, 255, 255, .08);
-  }
+:root[data-dark] {   /* set by theme.js */
+  color-scheme: dark;
+  --bg: #0e0e10;
+  --panel: #1c1c1f;
+  --fill: #2a2a2e;
+  --fill-press: #3a3a40;
+  --glass: rgba(40, 40, 44, .72);
+  --line: rgba(235, 235, 245, .14);
+  --text: #f5f5f7;
+  --muted: #a6a6ad;
+  --accent: #6cb2ff;
+  --accent-tint: rgba(108, 178, 255, .14);
+  --green: #6fdc8c;
+  --green-tint: rgba(80, 200, 110, .16);
+  --green-bar: #3fc463;
+  --yellow: #ffd166;
+  --yellow-tint: rgba(255, 200, 60, .15);
+  --yellow-bar: #f5b92e;
+  --red: #ff8f88;
+  --red-tint: rgba(255, 90, 80, .15);
+  --shadow: none;
+  --shadow-float: 0 16px 48px rgba(0, 0, 0, .6), 0 0 0 1px rgba(255, 255, 255, .08);
 }
 
 /* ------------------------------------------------------------------ base */
@@ -92,7 +91,7 @@ input[type="checkbox"] { flex: none; width: 20px; height: 20px; margin: 0; paddi
 input:disabled { opacity: .5; }
 
 /* a press shows at once, the release eases back */
-.button, .chip, .badge-button, .lang-switch button, .link-chip, .tab {
+.button, .chip, .badge-button, .switch button, .link-chip, .tab {
   transition: transform .25s var(--ease), background-color .15s ease, color .15s ease, opacity .15s ease;
 }
 .button:active:not(:disabled), .chip:active, .badge-button:active, a.link-chip:active { transform: scale(.96); transition-duration: 0s; }
@@ -106,7 +105,7 @@ input:disabled { opacity: .5; }
 .button.danger-outline, .button.tiny.danger { background: var(--red-tint); color: var(--red); }
 .button.good-button { background: var(--green-tint); color: var(--green); }
 @media (hover: hover) {
-  .button.secondary:hover:not(:disabled), .chip:hover:not(.active), .lang-switch button:hover:not(.active) { background: var(--fill-press); }
+  .button.secondary:hover:not(:disabled), .chip:hover:not(.active), .switch button:hover:not(.active) { background: var(--fill-press); }
   .button.primary:hover:not(:disabled), .button.danger:not(.tiny):hover:not(:disabled) { filter: brightness(1.08); }
   .button.danger-outline:hover:not(:disabled), .button.tiny.danger:hover, .good-button:hover:not(:disabled) { opacity: .8; }
 }
@@ -114,9 +113,10 @@ input:disabled { opacity: .5; }
 .actions { margin-top: 18px; }
 .link { align-self: center; font-size: .875rem; }
 
-.lang-switch { display: inline-flex; padding: 3px; border-radius: 11px; background: var(--fill-press); }
-.lang-switch button { min-width: 38px; min-height: 28px; border: 0; border-radius: 8px; background: none; color: var(--muted); cursor: pointer; font-size: .8125rem; font-weight: 600; }
-.lang-switch button.active { background: var(--panel); color: var(--text); box-shadow: 0 1px 3px rgba(0, 0, 0, .14); }
+.switch { display: inline-flex; padding: 3px; border-radius: 11px; background: var(--fill-press); }
+.switch button { min-width: 38px; min-height: 28px; border: 0; border-radius: 8px; background: none; color: var(--muted); cursor: pointer; font-size: .8125rem; font-weight: 600; }
+.switch button.active { background: var(--panel); color: var(--text); box-shadow: 0 1px 3px rgba(0, 0, 0, .14); }
+.lang-select { width: auto; min-height: 40px; padding: 0 10px; font-weight: 600; }
 .badge-button { min-height: 34px; border: 0; border-radius: 99px; padding: 0 14px; background: var(--green-tint); color: var(--green); cursor: pointer; font-size: .8125rem; font-weight: 650; }
 
 .badge, .count, .port-chip { display: inline-flex; align-items: center; border-radius: 99px; padding: 2px 9px; background: var(--fill); color: var(--muted); font-size: .75rem; font-weight: 600; letter-spacing: .005em; white-space: nowrap; }
@@ -398,7 +398,7 @@ dialog[open]::backdrop { opacity: 1; }
 /* fingers need bigger targets than a mouse */
 @media (pointer: coarse) {
   .button, .button.tiny, .chip, .tab, .subtab, .badge-button { min-height: 44px; }
-  .lang-switch button { min-width: 40px; min-height: 38px; }
+  .switch button { min-width: 40px; min-height: 38px; }
   .link-chip, .svc-links .link-chip { min-height: 36px; padding: 0 14px; }
   button.svc-name { min-height: 44px; }
   .app-site, .link { padding: 12px 0; }

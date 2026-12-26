@@ -2,7 +2,8 @@
    and it answers every fetch() itself. Nothing is changed by the buttons (POST requests get an empty answer).
 
    Address parameters (http://127.0.0.1:8000/?lang=en#services):
-     lang=hu|en        language                       sys=open        system services group open
+     lang=en|hu|de|es|fr|it  language                 sys=open        system services group open
+     theme=light|dark  theme (otherwise the browser's)
      au=on|off|failed  automatic security updates     pw=off|temp|on  Wake-on-LAN of the wired card
      ts=login|off|on   Tailscale: sign-in needed, connected (HTTPS off or on)
      dh=good|bad|off   disk health: fine, failing disks, smartmontools not installed
@@ -190,6 +191,8 @@
   const QS = new URLSearchParams(location.search);
   try {
     localStorage.setItem("gsa.lang", QS.get("lang") || "hu");
+    localStorage.setItem("gsa.theme", QS.get("theme") || "auto");
+    applyTheme();
     localStorage.setItem("gsa.security", QS.get("sec") || "off");
     localStorage.setItem("gsa.services.system", QS.get("sys") || "closed");
   } catch { /* file: URL */ }

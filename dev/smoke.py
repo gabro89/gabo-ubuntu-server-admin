@@ -25,6 +25,12 @@ BROWSERS = ("google-chrome", "google-chrome-stable", "chromium", "chromium-brows
 PAGES = [
     ("?lang=en#overview", "view-overview", "System status"),
     ("?lang=hu#overview", "view-overview", "Rendszer állapot"),
+    ("?lang=de#overview", "view-overview", "Das Laufwerk /mnt/media ist zu 90 % voll."),
+    ("?lang=es#apps", "view-apps", "Tu propio Netflix"),
+    ("?lang=fr#backup-card", "view-settings", "Sauvegarder maintenant"),
+    ("?lang=it#containers", "view-containers", "Versione più recente disponibile"),
+    ("?lang=en&theme=dark#settings", "view-settings", 'data-dark=""'),
+    ("?lang=en&theme=light#settings", "view-settings", '<option value="it">Italiano</option>'),
     ("?lang=en#services", "view-services", "nginx.service"),
     ("?lang=en#timers", "view-timers", "certbot"),
     ("?lang=en#containers", "view-containers", "jellyfin"),

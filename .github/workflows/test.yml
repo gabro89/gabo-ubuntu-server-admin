@@ -94,7 +94,7 @@ jobs:
           curl -fsS -K auth.cfg "$BASE/api/logs?unit=gabo-server-admin.service" | grep -q 'listening on'
           curl -sS -o /dev/null -w '%{http_code}' -K auth.cfg "$BASE/api/logs?unit=nope.service" | grep -q 502
           curl -fsS "$BASE/" | grep -q 'i18n.js'
-          curl -fsS "$BASE/i18n.js" | grep -q 'Bejelentkezés'
+          curl -fsS "$BASE/lang-hu.js" | grep -q 'Bejelentkezés'
       - name: Host header check (against DNS rebinding)
         run: |
           IP="$(hostname -I | awk '{print $1}')"   # not from localhost: that is let through as an HTTPS proxy

@@ -14,10 +14,6 @@ class CatalogTests(unittest.TestCase):
         page_ids = re.findall(r'^\s+id: "([a-z0-9-]+)"', CATALOG, re.M)
         self.assertEqual(sorted(page_ids), sorted(admin_helper.APPS))
 
-    def test_every_program_has_both_languages(self):
-        self.assertEqual(CATALOG.count("    en: {"), len(admin_helper.APPS))
-        self.assertEqual(CATALOG.count("    hu: {"), len(admin_helper.APPS))
-
     def test_kinds_match(self):
         for app_id, app in admin_helper.APPS.items():
             entry = re.search(r'id: "{}",[^\n]*kind: "(\w+)"'.format(re.escape(app_id)), CATALOG)

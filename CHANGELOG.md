@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- **New languages: German, Spanish, French and Italian**, beside English and Hungarian. Choose on the sign-in page or under
+  Settings → Appearance; `install.sh --lang de` sets the default.
+- **Light or dark theme** can be chosen under Settings → Appearance. By default it still follows the device.
 - **New: disk health.** The overview shows what each disk reports about itself (SMART): healthy, has errors or failing, with
   its temperature, age and wear, and warns at the top before a disk fails. One button installs `smartmontools` for it.
 - **New: Docker programs show when there is a newer version** (asked for once a day). It is still installed only when you
