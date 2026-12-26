@@ -42,6 +42,9 @@ function renderOverviewAlert(counts) {
     ["auto-updates", issue && t(`au_issue_${issue}`)],   // not a view: the overview opens and scrolls to the card
   ].filter(([, text]) => text);
   alert.classList.toggle("hidden", !lines.length);
+  const shown = JSON.stringify([LANG, lines]);
+  if (alert.dataset.shown === shown) return;   // unchanged: do not read it out again or take the focus from its links
+  alert.dataset.shown = shown;
   alert.replaceChildren(...lines.map(([target, text]) => {
     const line = document.createElement("span");
     line.textContent = `⚠ ${text} `;
@@ -71,9 +74,9 @@ function jobTitle(job) {
   if (job.action === "container") return t("job_container", t(`act_${job.args[0] === "remove" ? "delete" : job.args[0]}`), job.args[1]);
   if (job.action === "package-upgrade") return t("job_package_upgrade", job.args[0]);
   if (job.action === "timer") return t("job_timer", t(`act_${job.args[0]}`), job.args[1]);
-  if (job.action === "app-install" || job.action === "app-remove") {
+  if (job.action.startsWith("app-")) {
     const app = appById(job.args[0]);
-    return t(job.action === "app-install" ? "job_app_install" : "job_app_remove", app ? appText(app).name : job.args[0]);
+    return t(`job_${job.action.replace("-", "_")}`, app ? appText(app).name : job.args[0]);
   }
   if (job.action === "remove") return t("job_remove", job.args[0]);
   if (job.action === "wol") return t(job.args[0] === "enable" ? "job_wol_enable" : "job_wol_disable", job.args[1]);
@@ -94,7 +97,6 @@ function renderJob() {
 /* ------------------------------------------------------------------ data */
 async function loadStatus() {
   const status = await request("/api/status");
-  state.csrf = status.csrf;
   state.status = status;
   if (!hasStoredLang() && status.lang && status.lang !== LANG) setLang(status.lang, false);
   showDashboard();
@@ -105,57 +107,97 @@ async function loadStatus() {
   await Promise.all([loadSystem(), loadServices(), loadTimers(), loadContainers(), loadPorts(), loadAutoUpdates(), loadPower(), loadJob(), checkAppUpdate(false)]);
 }
 
+function pollJob() {
+  clearInterval(state.jobPoll);
+  state.jobPoll = window.setInterval(() => loadJob().catch(() => {}), 1500);   // the server may be restarting
+}
+
+function stopJobPoll() {
+  clearInterval(state.jobPoll);
+  state.jobPoll = null;
+}
+
+/* starts a background task; false when the server refused it (the reason is shown) */
 async function startJob(path, payload) {
   try {
-    await post(path, payload);
-    clearInterval(state.jobPoll);
-    state.jobPoll = window.setInterval(loadJob, 1500);
-    await loadJob();
+    state.startedJob = (await post(path, payload)).id || "";
   } catch (error) {
     notify(error.message, true);
+    return false;
   }
+  pollJob();
+  await loadJob().catch(() => {});
+  return true;
 }
 
 async function loadJob() {
   const { job } = await request("/api/job");
-  if (!job) return;
-  const wasRunning = state.job && state.job.id === job.id && state.job.status === "running";
+  if (!job) {
+    if (state.job && state.job.status === "running") jobLost();
+    return;
+  }
+  // a quick task may have ended before it was ever seen running
+  const justFinished = job.id === state.startedJob || Boolean(state.job && state.job.id === job.id && state.job.status === "running");
   state.job = job;
   renderJob();
   if (job.status === "running") {
-    if (!state.jobPoll) state.jobPoll = window.setInterval(loadJob, 1500);
+    if (!state.jobPoll) pollJob();
     return;
   }
-  clearInterval(state.jobPoll);
-  state.jobPoll = null;
-  if (job.action === "check-updates" && job.status === "succeeded") {
+  stopJobPoll();
+  state.startedJob = "";
+  if (job.action === "check-updates") {
     try {
-      state.packages = JSON.parse(job.output).updates;
+      state.packages = job.status === "succeeded" ? JSON.parse(job.output).updates : null;
     } catch {
       state.packages = "unreadable";
     }
     renderPackages();
   }
-  if (!wasRunning) return;   // the outcome below belongs to a task that just finished, not one found on page load
-  if (job.status === "succeeded" && job.action === "check-updates") await loadServices();   // fresh "can be updated" marks
-  if (job.status === "succeeded" && job.action === "service") await Promise.all([loadServices(), loadPorts(), loadContainers()]);
-  if (job.action === "service" || job.action === "timer") await loadTimers();   // last run, result, enabled
-  if (job.action === "container") await Promise.all([loadContainers(), loadPorts()]);   // also after a failed start
-  if (job.action === "auto-updates" || job.action === "upgrade") await loadAutoUpdates();
-  if (job.action === "wol") await loadPower();
-  if (job.action === "app-install" || job.action === "app-remove") {
-    await Promise.all([loadApps(), loadServices(), loadContainers(), loadPorts()]);
+  if (justFinished) await jobFinished(job);   // not for a task that was already over when the page was opened
+}
+
+/* the server was restarted during the task and does not know it any more */
+function jobLost() {
+  stopJobPoll();
+  if (["reboot", "shutdown"].includes(state.job.action)) {
+    window.location.reload();
+    return;
   }
-  if (["package-upgrade", "remove"].includes(job.action)) {
-    if (job.status === "succeeded" && Array.isArray(state.packages)) state.packages = state.packages.filter((name) => name !== job.args[0]);
-    renderPackages();
-    await Promise.all([loadServices(), loadPorts()]);
-  }
-  if (job.status === "succeeded" && job.action === "upgrade") {
+  state.job = { ...state.job, status: "failed", output: t("job_lost") };
+  renderJob();
+}
+
+/* reloads what the task may have changed, after a failure too: it may have done a part of it */
+async function jobFinished(job) {
+  const action = job.action;
+  if (job.status === "failed") notify(t("task_failed"), true);
+  if (action === "upgrade" && job.status === "succeeded") {
     notify(t("task_done_reload"));
     window.setTimeout(() => window.location.reload(), 2500);
+    return;
   }
-  if (job.status === "failed") notify(t("task_failed"), true);
+  if (action === "remove" || action === "package-upgrade") {
+    if (job.status === "succeeded" && Array.isArray(state.packages)) state.packages = state.packages.filter((name) => name !== job.args[0]);
+    renderPackages();
+  }
+  const packagesChanged = ["remove", "package-upgrade", "upgrade", "app-install", "app-remove"].includes(action);
+  const loads = [];
+  if (packagesChanged || ["service", "check-updates"].includes(action)) loads.push(loadServices());
+  if (packagesChanged || ["service", "container", "app-rebind"].includes(action)) loads.push(loadPorts(), loadContainers());
+  if (packagesChanged || ["service", "timer"].includes(action)) loads.push(loadTimers());
+  if (packagesChanged) loads.push(refreshStatus());   // "restart recommended"
+  if (action.startsWith("app-")) loads.push(loadApps());
+  if (action === "auto-updates" || action === "upgrade") loads.push(loadAutoUpdates());
+  if (action === "wol") loads.push(loadPower());
+  await Promise.all(loads);
+}
+
+async function refreshStatus() {
+  try {
+    state.status = await request("/api/status");
+    renderStatus();
+  } catch { /* the old one stays */ }
 }
 
 /* ------------------------------------------------------------------ events */
@@ -163,7 +205,7 @@ $("#login-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   $("#login-error").classList.add("hidden");
   try {
-    await post("/api/login", { password: $("#password").value });
+    setToken((await post("/api/login", { password: $("#password").value })).csrf);
     $("#password").value = "";
     await loadStatus();
   } catch (error) {
@@ -175,7 +217,7 @@ $("#login-form").addEventListener("submit", async (event) => {
 $("#logout").addEventListener("click", async () => {
   try {
     await post("/api/logout");
-    state.csrf = "";
+    setToken("");
     showLogin();
   } catch (error) {
     notify(error.message, true);
@@ -185,13 +227,14 @@ $("#logout").addEventListener("click", async () => {
 for (const button of document.querySelectorAll("[data-lang]")) {
   button.addEventListener("click", () => setLang(button.dataset.lang, true));
 }
-$("#refresh-services").addEventListener("click", loadServices);
-$("#refresh-ports").addEventListener("click", loadPorts);
-$("#refresh-containers").addEventListener("click", loadContainers);
-$("#refresh-apps").addEventListener("click", loadApps);
-$("#refresh-timers").addEventListener("click", loadTimers);
+onRefresh("#refresh-services", loadServices);
+onRefresh("#refresh-ports", loadPorts);
+onRefresh("#refresh-containers", loadContainers);
+onRefresh("#refresh-apps", loadApps);
+onRefresh("#refresh-timers", loadTimers);
+onRefresh("#refresh-power", loadPower);
+onRefresh("#log-refresh", loadLogs);
 $("#shutdown").addEventListener("click", shutdownServer);
-$("#refresh-power").addEventListener("click", loadPower);
 window.addEventListener("hashchange", showView);
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden && state.systemPoll) loadSystem();   // fresh numbers when the tab comes back
@@ -200,25 +243,30 @@ $("#svc-search").addEventListener("input", (event) => {
   state.filterText = event.target.value;
   renderServices();
 });
-$("#log-refresh").addEventListener("click", loadLogs);
 $("#log-close").addEventListener("click", () => $("#log-dialog").close());
 $("#log-dialog").addEventListener("click", (event) => {
   if (event.target === event.currentTarget) event.currentTarget.close();   // a click on the backdrop
 });
-$("#reboot").addEventListener("click", () => {
-  if (window.confirm(t("reboot_confirm"))) startJob("/api/reboot");
+$("#confirm-cancel").addEventListener("click", () => $("#confirm-dialog").close());
+$("#reboot").addEventListener("click", async () => {
+  if (await askConfirm(t("job_reboot"), t("reboot_confirm"), t("act_restart"), true)) await startJob("/api/reboot");
 });
 $("#check-updates").addEventListener("click", async () => {
   state.packages = "checking";
   renderPackages();
-  await startJob("/api/check-updates");
+  if (await startJob("/api/check-updates")) return;
+  state.packages = null;
+  renderPackages();
 });
-$("#upgrade").addEventListener("click", () => {
-  if (Array.isArray(state.packages) && window.confirm(t("pkg_confirm", state.packages.length))) startJob("/api/upgrade");
+$("#upgrade").addEventListener("click", async () => {
+  if (!Array.isArray(state.packages)) return;
+  if (await askConfirm(t("job_upgrade"), t("pkg_confirm", state.packages.length), t("pkg_install"))) await startJob("/api/upgrade");
 });
 $("#check-app").addEventListener("click", () => checkAppUpdate(true));
 $("#update-app").addEventListener("click", selfUpdate);
 $("#update-badge").addEventListener("click", () => {
+  window.location.hash = "#overview";
+  showView();
   $("#app-card").scrollIntoView({ behavior: "smooth", block: "center" });
 });
 

@@ -22,7 +22,7 @@ from pathlib import Path
 import packages
 import sysinfo
 
-ROOT =Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parent
 STATIC = ROOT / "static"
 VERSION = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
 HOST = os.environ.get("GSA_HOST", "127.0.0.1")
@@ -50,6 +50,7 @@ SESSIONS_FILE = STATE_DIR / "sessions.json"
 UPD_REQUEST = STATE_DIR / "update-request"
 UPD_LOG = Path("/var/log/gabo-server-admin-update.log")
 UPD_PATH_UNIT = Path("/etc/systemd/system/gabo-server-admin-update.path")
+CSP = "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
 SESSION_SECONDS = 8 * 60 * 60
 MAX_BODY = 16 * 1024
 UPDATE_EVERY = 24 * 60 * 60
@@ -66,6 +67,7 @@ SESSIONS = {}
 SESSIONS_LOCK = threading.Lock()
 LOGIN_FAILURES = {}
 LOGIN_LOCK = threading.Lock()
+PASSWORD_LOCK = threading.Lock()   # one password check at a time, so many guesses neither fill the CPU nor go faster
 JOB_LOCK = threading.Lock()
 JOB = None
 UPDATE_LOCK = threading.Lock()
@@ -109,15 +111,11 @@ def sessions_load():
         data = json.loads(SESSIONS_FILE.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return
+    if not isinstance(data, dict) or data.get("password") != password_mark():
+        return   # the password was changed since: every earlier sign-in ends
+    data = data.get("sessions")
     if not isinstance(data, dict):
         return
-    if "sessions" in data:
-        if data.get("password") != password_mark():
-            return   # the password was changed since: every earlier sign-in ends
-        data = data["sessions"]
-        if not isinstance(data, dict):
-            return
-    # else: the file of a version before 0.16, without the mark (read once, written in the new form)
     now = time.time()
     with SESSIONS_LOCK:
         for token_hash, item in data.items():
@@ -206,11 +204,11 @@ def create_job(action, args=(), stdin=""):
         }
 
     def run():
-        timeout = 2 * 60 * 60 if action in ("upgrade", "package-upgrade") else 45 * 60
         try:
-            output = helper_text(helper_call(action, *args, timeout=timeout, stdin=stdin))
+            # longer than the helper's own limits together: this process may not end the helper, which runs as root
+            output = helper_text(helper_call(action, *args, timeout=4 * 60 * 60, stdin=stdin))
             status = "succeeded"
-        except (RuntimeError, OSError, subprocess.TimeoutExpired) as exc:
+        except Exception as exc:  # noqa: BLE001 – a job left "running" would block every later one
             output = str(exc)
             status = "failed"
         with JOB_LOCK:
@@ -347,13 +345,14 @@ def client_ip(peer, forwarded):
     """Who signs in, for the attempt limit. Behind a proxy on this server (Caddy, tailscale serve) every request comes
     from 127.0.0.1, so there the address the proxy added last to X-Forwarded-For counts; anyone else's header is not
     believed."""
-    if is_loopback(peer) and forwarded:
-        last = forwarded.split(",")[-1].strip()
-        try:
-            return str(ipaddress.ip_address(last))
-        except ValueError:
-            pass
-    return peer
+    source = forwarded.split(",")[-1].strip() if is_loopback(peer) and forwarded else peer
+    try:
+        address = ipaddress.ip_address(source)
+    except ValueError:
+        return peer
+    if address.version == 6 and not address.ipv4_mapped:   # one machine has a whole /64 to pick addresses from
+        return str(ipaddress.ip_network((address, 64), strict=False))
+    return str(address)
 
 
 def host_allowed(header, peer, machine, allowed=ALLOWED_HOSTS):
@@ -404,7 +403,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Referrer-Policy", "no-referrer")
-        self.send_header("Content-Security-Policy", "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+        self.send_header("Content-Security-Policy", CSP)
         self.send_header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
 
     def read_json(self):
@@ -443,8 +442,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return None
 
     def require_session(self):
+        """The cookie and the token of the sign-in answer. Browsers send a cookie to every port of a host, so another
+        program on this server can see it; the token stays in the page's storage, which belongs to this port only."""
         current = self.session()
-        if not current:
+        if not current or not hmac.compare_digest(self.headers.get("X-CSRF-Token", "").encode(), current[1]["csrf"].encode()):
             raise ApiError(401, "auth_required", "Authentication required.")
         return current
 
@@ -501,10 +502,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def route_get(self, path, query):
         if path == "/api/status":
-            _, session = self.require_session()
+            self.require_session()
             return self.send_json(200, {
                 "authenticated": True,
-                "csrf": session["csrf"],
                 "version": VERSION,
                 "lang": LANG,
                 "host": socket.gethostname(),
@@ -609,10 +609,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             data = self.read_json()
             if path == "/api/login":
                 return self.login(data)
-            current = self.require_session()
-            if not hmac.compare_digest(self.headers.get("X-CSRF-Token", ""), current[1]["csrf"]):
-                raise ApiError(403, "bad_csrf", "Invalid request token.")
-            self.route_post(path, data, current)
+            self.route_post(path, data, self.require_session())
         except ApiError as error:
             self.send_error_json(error)
 
@@ -620,8 +617,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         ip = client_ip(self.client_address[0], self.headers.get("X-Forwarded-For", ""))
         if login_attempt(ip):
             raise ApiError(429, "too_many_attempts", "Too many attempts. Try again later.")
-        if not verify_password(str(data.get("password", ""))):
-            time.sleep(0.25)
+        with PASSWORD_LOCK:
+            correct = verify_password(str(data.get("password", "")))
+            if not correct:
+                time.sleep(0.25)
+        if not correct:
             raise ApiError(403, "wrong_password", "Incorrect password.")
         with LOGIN_LOCK:
             LOGIN_FAILURES.pop(ip, None)
@@ -631,7 +631,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         with SESSIONS_LOCK:
             SESSIONS[token_hash] = {"csrf": csrf, "expires": time.time() + SESSION_SECONDS}
             sessions_save()
-        return self.send_json(200, {"authenticated": True}, {"Set-Cookie": self._cookie(token, SESSION_SECONDS)})
+        return self.send_json(200, {"authenticated": True, "csrf": csrf}, {"Set-Cookie": self._cookie(token, SESSION_SECONDS)})
 
     @staticmethod
     def package_name(name):
@@ -726,6 +726,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == "/api/selfupdate":
             if not self_update_ok():
                 raise ApiError(409, "selfupdate_off", "Updating from the UI is not enabled.")
+            with JOB_LOCK:   # the update restarts this process, and the task's outcome would be lost
+                if JOB and JOB["status"] == "running":
+                    raise ApiError(409, "job_running")
             try:
                 UPD_REQUEST.write_text("{}\n".format(int(time.time())), encoding="utf-8")
             except OSError as exc:
@@ -750,6 +753,8 @@ def main():
         raise SystemExit("GSA_PORT must be between 1 and 65535.")
     sessions_load()
     http.server.ThreadingHTTPServer.allow_reuse_address = True
+    if ":" in HOST:   # --host :: or another IPv6 address
+        http.server.ThreadingHTTPServer.address_family = socket.AF_INET6
     server = http.server.ThreadingHTTPServer((HOST, PORT), Handler)
     server.daemon_threads = True
     print("Gabo Ubuntu Server Admin {} listening on {}:{}".format(VERSION, HOST, PORT), flush=True)

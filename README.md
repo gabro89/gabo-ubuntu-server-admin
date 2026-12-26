@@ -125,7 +125,9 @@ Commands that need root ask for sudo by themselves. Settings are stored in `/etc
   Vaultwarden and Fail2ban, installed with one click (Ubuntu packages or Docker containers with their data in
   `/srv/gabo-apps`), with their web page, status and an uninstall button that keeps the data. The Docker programs
   listen only on the home network address, the Tailscale address and 127.0.0.1 (Docker opens published ports past
-  ufw, so a port on every address would be open to the internet on a server with a public address).
+  ufw, so a port on every address would be open to the internet on a server with a public address). AdGuard Home is
+  the exception: it runs on the host network, and until you finish its setup, the setup page (port 3000) is open on
+  every address of the server, so do that right after installing it.
 - **System status**: CPU use and load, memory, swap, uptime, temperature, and how full each disk is
   (yellow above 80 %, red above 90 %). It refreshes every 10 seconds while the page is open.
 - **Docker containers** (the tab shows when Docker is installed): state and health, CPU and memory, published ports with
@@ -144,7 +146,8 @@ Commands that need root ask for sudo by themselves. Settings are stored in `/etc
 - Failed services are listed first in red, with a warning above the list.
 - **Log** button: the last 200 lines of a service's journal, newest first, errors in red.
 - Starts, stops, restarts, enables or disables a service. The app's own service is protected.
-- Checks the Ubuntu package repositories and installs the available upgrades (`apt-get upgrade`, not a distribution upgrade).
+- Checks the Ubuntu package repositories and installs the available upgrades, new kernels too (`apt-get upgrade --with-new-pkgs`,
+  not a distribution upgrade).
 - **Automatic security updates** (`unattended-upgrades`): whether they are on, when they last ran and what they installed,
   and their log. When they are off, have failed or have not run for a week, the overview warns; one button switches
   them on (installs the package if needed, sets `/etc/apt/apt.conf.d/20auto-upgrades`, enables the apt-daily timers).
@@ -158,7 +161,7 @@ Commands that need root ask for sudo by themselves. Settings are stored in `/etc
 - Shows when a new app version is out, and updates itself from the UI.
 - English and Hungarian interface.
 - Sign-ins survive restarts and updates; repeated wrong passwords are blocked for 15 minutes.
-  Every administrative action needs a per-session CSRF token.
+  Every request needs the session cookie and a per-session token that only the panel's own page has.
 
 ## Security
 

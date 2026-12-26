@@ -4,6 +4,33 @@
 
 ## Unreleased
 
+- **Security: the sign-in cookie alone no longer opens the panel.** Browsers send a cookie to every port of a server,
+  so another program on it could have read the panel's cookie and used it. Every request now also needs a token that
+  only the panel's own page has. After this update you have to sign in once more.
+- **Security:** a container whose image carries forged Docker Compose labels can no longer make **Update** run a Compose
+  file of the image's choice as root.
+- **Security:** passwords are checked one at a time, and the limit of wrong passwords counts a whole IPv6 network (/64) as
+  one address. Release signatures are accepted only from the SSH keys in `/etc/gabo-server-admin.signers`, never from
+  a key in root's GnuPG keyring. The folders of newly installed Docker programs (Vaultwarden's database) can be read
+  only by root, and a new Samba share accepts only the home network and Tailscale.
+- **Fixed: a restart of the panel no longer kills a running package installation** (nightly update, password change,
+  `needrestart`), which could leave dpkg half configured. The panel does not start its own update while a task runs.
+- **Fixed: a failed app update goes back to the version before it** instead of staying half installed and calling itself
+  up to date.
+- **Fixed: new kernels are shown and installed** by the Ubuntu updates (`apt-get upgrade --with-new-pkgs`); before, they
+  were left out without a word.
+- **Fixed: "Home network only" changes only the ports** in a program's `compose.yaml`; before, it wrote the whole file
+  again and your own edits were lost. A new installation keeps an edited old file as `compose.yaml.bak-<time>`.
+  Reinstalling the Samba share keeps the shares you added after it in `smb.conf`.
+- **Fixed:** the CPU, memory and disk bars always looked full in the browser.
+- **Fixed:** the page no longer freezes when a network drive does not answer; a task's result is always shown, also when it
+  ends at once or the panel restarts meanwhile; a slow answer can no longer enable the button of another question;
+  an expired sign-in no longer leaves an invisible window over the sign-in page.
+- **Fixed:** services started from a template (`wg-quick@wg0`, `postgresql@16-main`) are listed; one broken package
+  repository no longer blocks installing programs; Tailscale installs on Debian; AdGuard Home's failed installation
+  always gives port 53 back to Ubuntu's resolver; package scripts that need writable and executable memory (Java) run.
+- Starting a service or container no longer asks for confirmation; lists keep their open rows when they refresh.
+
 ## 0.17.0 – 2026-12-05
 
 - **Security: signed releases.** Release tags are now signed (SSH signature), and `gabo-server-admin update` (also

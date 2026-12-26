@@ -28,7 +28,7 @@
     <section id="login-view" class="card login-card">
       <h2 data-i18n="login_title">Sign in</h2>
       <p class="muted" data-i18n="login_hint">Use your server admin password to continue.</p>
-      <form id="login-form">
+      <form id="login-form" method="post">
         <label for="password" data-i18n="password">Password</label>
         <input id="password" name="password" type="password" autocomplete="current-password" required autofocus>
         <button class="button primary full" type="submit" data-i18n="login_btn">Continue</button>
@@ -189,7 +189,7 @@
       </div>
 
       <!-- outside the views: a dialog inside a hidden view would not show -->
-      <dialog id="log-dialog" class="log-dialog">
+      <dialog id="log-dialog" aria-labelledby="log-title" class="log-dialog">
         <div class="log-body">
         <div class="section-heading">
           <div><p class="eyebrow" data-i18n="logs_eyebrow">LOG</p><h2 id="log-title"></h2></div>
@@ -199,30 +199,30 @@
           </div>
         </div>
         <p class="muted" data-i18n="logs_hint">The last 200 lines of the log, newest at the top.</p>
-        <div id="log-output" class="output log-output" role="log"></div>
+        <div id="log-output" class="output log-output" tabindex="0" role="region" aria-labelledby="log-title"></div>
         </div>
       </dialog>
 
-      <dialog id="confirm-dialog" class="log-dialog confirm-dialog">
+      <dialog id="confirm-dialog" aria-labelledby="confirm-title" class="log-dialog confirm-dialog">
         <form method="dialog" class="log-body">
           <h2 id="confirm-title"></h2>
           <div id="confirm-body"></div>
           <div class="actions">
-            <button class="button secondary" value="cancel" data-i18n="cancel">Cancel</button>
+            <button id="confirm-cancel" class="button secondary" type="button" autofocus data-i18n="cancel">Cancel</button>
             <button id="confirm-ok" class="button danger" value="ok">OK</button>
           </div>
         </form>
       </dialog>
 
-      <section id="job-card" class="card hidden" aria-live="polite">
+      <section id="job-card" class="card hidden">
         <div class="section-heading">
-          <div><p class="eyebrow" data-i18n="job_eyebrow">ADMIN TASK</p><h2 id="job-title" data-i18n="working">Working…</h2></div>
-          <span id="job-badge" class="badge" data-i18n="st_running">Running</span>
+          <div><p class="eyebrow" data-i18n="job_eyebrow">ADMIN TASK</p><h2 id="job-title"></h2></div>
+          <span id="job-badge" class="badge" role="status"></span>
         </div>
         <pre id="job-output" class="output"></pre>
       </section>
-      <p id="notice" class="message hidden" role="status"></p>
     </div>
+    <p id="notice" class="message hidden" role="status"></p>
     <footer><span id="version"></span><span data-i18n="footer_note">Use it only on your home network.</span></footer>
   </main>
   <script src="/i18n.js" defer></script>

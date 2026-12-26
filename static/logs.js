@@ -13,7 +13,7 @@ async function openLogs(title, path) {
 const JOURNAL_LINE = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)([+-]\d\d):?(\d\d)\s+([^\s:[]+)(?:\[\d+\])?:\s?(.*)$/;
 const STAMPED_LINE = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z)\s(.*)$/;
 const LEVEL_LINE = /^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d),\d+ ([A-Z]+) (.*)$/;
-const LOG_ERROR = /\b(error|errors|failed|failure|fatal|panic|critical|exception|denied|traceback|segfault|killed)\b|\bexit(?:ed)?[ ,].*\b(?:code|status)[=: ]*[1-9]/i;
+const LOG_ERROR = /\b(error|errors|failed|failure|fatal|panic|critical|exception|denied|traceback|segfault|killed)\b|\bexit(?:ed)?[ ,].{0,80}\b(?:code|status)[=: ]*[1-9]/i;
 const LOG_WARNING = /\b(warn|warning|deprecated|timeout|timed out|retry|retrying|unable|cannot|can't|refused)\b/i;
 
 function parseLogLine(line) {
@@ -66,10 +66,12 @@ async function loadLogs() {
   output.textContent = t("logs_loading");
   try {
     const { log } = await request(path);
+    if ($("#log-dialog").dataset.path !== path) return;   // another log was opened meanwhile
     const text = (log || "").trim();
     if (!text || text === "-- No entries --") output.textContent = t("logs_empty");
     else renderLog(output, text);
   } catch (error) {
+    if ($("#log-dialog").dataset.path !== path) return;
     output.classList.add("error");
     output.textContent = error.message;
   }

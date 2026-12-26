@@ -154,7 +154,6 @@ async function installApp(app) {
   const payload = { action: "install", id: app.id };
   if (fields) payload.password = fields.querySelector("#share-pw").value;
   await startJob("/api/app", payload);
-  $("#job-card").scrollIntoView({ behavior: "smooth", block: "center" });
 }
 
 async function removeApp(app) {
@@ -165,7 +164,6 @@ async function removeApp(app) {
   body.innerHTML = lines.map((line) => `<p>${escapeHtml(line)}</p>`).join("");
   if (!(await askConfirm(t("app_remove_title", text.name), body, t("app_remove"), true))) return;
   await startJob("/api/app", { action: "remove", id: app.id });
-  $("#job-card").scrollIntoView({ behavior: "smooth", block: "center" });
 }
 
 async function rebindApp(app) {
@@ -173,7 +171,6 @@ async function rebindApp(app) {
   body.textContent = t("app_rebind_body");
   if (!(await askConfirm(t("app_rebind_title", appText(app).name), body, t("app_rebind")))) return;
   await startJob("/api/app", { action: "rebind", id: app.id });
-  $("#job-card").scrollIntoView({ behavior: "smooth", block: "center" });
 }
 
 async function tailscaleLogin() {
@@ -242,7 +239,6 @@ async function tailscaleHttps(enable) {
 async function loadApps() {
   state.appsLoading = true;
   state.appsError = "";
-  renderApps();
   try {
     state.apps = await request("/api/apps");
   } catch (error) {

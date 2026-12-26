@@ -82,6 +82,16 @@ class AppAddressTests(unittest.TestCase):
         old = 'services:\n  a:\n    ports:\n      - "8096:8096"\n    volumes:\n      - ./config:/config\n'
         self.assertEqual(admin_helper.bound_addresses(old), ["*"])
 
+    def test_a_rebind_changes_only_the_ports(self):
+        ports = [(8096, 8096, "tcp"), (1900, 1900, "udp")]
+        text = ('services:\n  a:\n    ports:\n      - "192.168.1.9:9096:8096"\n      - "127.0.0.1:9096:8096"\n      - "1900:1900/udp"\n'
+                '      - "127.0.0.1:5000:5000"\n    devices:\n      - /dev/dri:/dev/dri\n')
+        moved = admin_helper.rebind_compose(text, ports, ["192.168.1.20", "127.0.0.1"])
+        self.assertEqual(moved, 'services:\n  a:\n    ports:\n      - "192.168.1.20:9096:8096"\n      - "127.0.0.1:9096:8096"\n'
+                                '      - "192.168.1.20:1900:1900/udp"\n      - "127.0.0.1:1900:1900/udp"\n'
+                                '      - "127.0.0.1:5000:5000"\n    devices:\n      - /dev/dri:/dev/dri\n')
+        self.assertEqual(admin_helper.rebind_compose(moved, ports, ["192.168.1.20", "127.0.0.1"]), moved)
+
     def test_when_the_ports_must_move(self):
         wanted = ["192.168.1.20", "127.0.0.1"]
         self.assertTrue(admin_helper.needs_rebind(["*"], wanted))                          # before 0.16

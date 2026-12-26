@@ -5,16 +5,21 @@
 /* green, then yellow above 80 %, red above 90 % */
 const level = (percent) => (percent >= 90 ? "bad" : percent >= 80 ? "warn" : "good");
 
-function meter(percent) {
+/* the page's security policy allows no style="…" in HTML, so fillMeters() sets the width afterwards */
+function meter(label, percent) {
   const clamped = Math.max(0, Math.min(100, percent));
-  return `<div class="meter ${level(percent)}" role="progressbar" aria-valuemin="0" aria-valuemax="100"
-    aria-valuenow="${Math.round(clamped)}"><span style="width:${clamped}%"></span></div>`;
+  return `<div class="meter ${level(percent)}" role="progressbar" aria-label="${escapeHtml(label)}" aria-valuemin="0" aria-valuemax="100"
+    aria-valuenow="${Math.round(clamped)}"><span data-width="${clamped}"></span></div>`;
+}
+
+function fillMeters(root) {
+  for (const bar of root.querySelectorAll("[data-width]")) bar.style.width = `${bar.dataset.width}%`;
 }
 
 function tile(label, value, hint, percent) {
   return `<div class="tile"><span class="tile-label">${escapeHtml(label)}</span>
     <strong class="tile-value">${escapeHtml(value)}</strong>
-    ${percent == null ? "" : meter(percent)}
+    ${percent == null ? "" : meter(label, percent)}
     <small>${escapeHtml(hint)}</small></div>`;
 }
 
@@ -42,6 +47,7 @@ function renderSystem() {
   parts.push(tile(t("sys_uptime"), duration(system.uptime), t("sys_since", startedText)));
   if (system.temperature != null) parts.push(tile(t("sys_temp"), `${number(system.temperature)} °C`, t("sys_temp_hint")));
   tiles.innerHTML = parts.join("");
+  fillMeters(tiles);
   if (state.systemError) tiles.insertAdjacentHTML("beforeend", `<p class="error tiles-error">${escapeHtml(state.systemError)}</p>`);
 
   if (!system.disks.length) {
@@ -53,16 +59,23 @@ function renderSystem() {
         <small>${escapeHtml(disk.device)} · ${escapeHtml(disk.type)}</small>
         <span class="disk-numbers">${escapeHtml(t("sys_used_of", bytes(disk.used), bytes(disk.total)))}
           · ${escapeHtml(t("sys_free", bytes(disk.free)))} · <b class="${level(disk.percent)}">${number(disk.percent, 0)} %</b></span></div>
-      ${meter(disk.percent)}</div>`).join("");
+      ${meter(disk.mount, disk.percent)}</div>`).join("");
+  fillMeters(disks);
 }
 
+let systemLoading = false;
+
 async function loadSystem() {
+  if (systemLoading) return;   // a slow server: the next question waits for this answer
+  systemLoading = true;
   try {
     state.system = await request("/api/system");
     state.systemError = "";
   } catch (error) {
     if (error.status === 401) return;
     state.systemError = error.message;   // the last good numbers stay on screen
+  } finally {
+    systemLoading = false;
   }
   renderSystem();
 }
@@ -324,8 +337,7 @@ async function shutdownServer() {
   if (!await askConfirm(t("shutdown_title"), body, t("shutdown_btn"), true)) return;
   const checkbox = body.querySelector("#wake-on");
   if (!checkbox || !checkbox.checked) {
-    await startJob("/api/shutdown");
-    notify(t("shutdown_started"));
+    if (await startJob("/api/shutdown")) notify(t("shutdown_started"));
     return;
   }
   const wakeAt = Math.floor(new Date(body.querySelector("#wake-at").value).getTime() / 1000);
@@ -333,8 +345,7 @@ async function shutdownServer() {
     notify(t("err_invalid_wake_time"), true);
     return;
   }
-  await startJob("/api/shutdown", { wakeAt });
-  if (state.job && state.job.status !== "failed") notify(t("shutdown_started_wake", clockTime(wakeAt)));
+  if (await startJob("/api/shutdown", { wakeAt }) && !(state.job && state.job.status === "failed")) notify(t("shutdown_started_wake", clockTime(wakeAt)));
 }
 
 /* ------------------------------------------------------------------ this app's version and update */
@@ -380,7 +391,8 @@ async function checkAppUpdate(force) {
 /* update from the UI: the server starts the root updater unit; we watch until the new version answers */
 async function selfUpdate() {
   const update = state.update;
-  if (!update || !update.newer || !window.confirm(t("app_confirm", update.latest))) return;
+  if (!update || !update.newer) return;
+  if (!await askConfirm(t("job_selfupdate"), t("app_confirm", update.latest), t("app_update"))) return;
   const from = state.status.version;
   let started;
   try {
@@ -390,7 +402,7 @@ async function selfUpdate() {
     return;
   }
   state.selfUpdating = true;
-  clearInterval(state.jobPoll);
+  stopJobPoll();
   renderApp();
   const badge = $("#job-badge");
   const output = $("#job-output");

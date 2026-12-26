@@ -1,5 +1,6 @@
 import json
 import unittest
+from unittest import mock
 
 import admin_helper
 import server
@@ -72,6 +73,17 @@ class ContainerParsingTests(unittest.TestCase):
         for bad in ("", "-rm", "a b", "../x", "a;b"):
             self.assertIsNone(admin_helper.CONTAINER_RE.fullmatch(bad), bad)
         self.assertIsNone(server.CONTAINER_RE.fullmatch("--help"))
+
+
+class ContainerUpdateTests(unittest.TestCase):
+    def test_compose_labels_that_come_from_the_image_are_refused(self):
+        labels = {"com.docker.compose.project": "x", "com.docker.compose.service": "y",
+                  "com.docker.compose.project.working_dir": "/data", "com.docker.compose.project.config_files": "/data/c.yaml"}
+        with mock.patch.object(admin_helper, "known_container", return_value=("docker", "x")), \
+                mock.patch.object(admin_helper, "container_labels", return_value=labels), \
+                mock.patch.object(admin_helper, "run") as run, self.assertRaisesRegex(ValueError, "sets Compose labels"):
+            admin_helper.update_container("x")
+        self.assertEqual(run.call_count, 1, "only the image was looked up; compose never ran")
 
 
 class HelperTextTests(unittest.TestCase):

@@ -292,7 +292,8 @@ prepare_source() {
       [ -z "$tag" ] || git -C "$tmp" reset -q --hard "$tag"
       # installed before: the new download must be signed by a key this server already trusts
       if [ -n "$tag" ] && [ -s "$SIGNERS" ] && [ "$(env_get GSA_VERIFY_RELEASES)" != 0 ] &&
-         ! git -C "$tmp" -c gpg.ssh.allowedSignersFile="$SIGNERS" verify-tag "$tag" >/dev/null 2>&1; then
+         ! git -C "$tmp" -c gpg.program=false -c gpg.x509.program=false \
+           -c gpg.ssh.allowedSignersFile="$SIGNERS" verify-tag "$tag" >/dev/null 2>&1; then
         rm -rf "$tmp"
         die "A letöltött $tag kiadást nem írta alá a $SIGNERS kulcsai közül egyik sem (vagy a git 2.34-nél régebbi)." \
             "The downloaded release $tag is not signed by any key in $SIGNERS (or git is older than 2.34)."
@@ -393,13 +394,14 @@ write_env() {
 # Extra sandboxing for the web process. Older systemd (e.g. 249 on Ubuntu 22.04) turns on "no new privileges" for
 # these options when User= is set, and then sudo, so the root helper, cannot run at all. A short probe with the same
 # options shows whether this systemd does that; if it does, or the probe cannot run, the options are left out.
+# No MemoryDenyWriteExecute: apt runs under this process, and package scripts (e.g. Java's) would fail with it.
 sandbox_options() {
-  local options=(-p LockPersonality=yes -p MemoryDenyWriteExecute=yes -p "RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK")
+  local options=(-p LockPersonality=yes -p "RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK")
   local probe
   probe="$(timeout 60 systemd-run --quiet --wait --pipe --collect -p User="$APP_USER" "${options[@]}" \
     /bin/grep '^NoNewPrivs:' /proc/self/status 2>/dev/null)" || probe=""
   if [[ "$probe" =~ ^NoNewPrivs:[[:space:]]*0 ]]; then
-    printf '%s\n' "LockPersonality=true" "MemoryDenyWriteExecute=true" "RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK"
+    printf '%s\n' "LockPersonality=true" "RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK"
   fi
 }
 
@@ -438,6 +440,8 @@ StateDirectoryMode=0700
 ExecStart=$PYTHON $DEST/server.py
 Restart=on-failure
 RestartSec=3
+# a restart (nightly update, needrestart) must not kill an apt that a task started: that leaves dpkg half configured
+KillMode=process
 PrivateTmp=true
 ProtectHome=read-only
 $(sandbox_options)

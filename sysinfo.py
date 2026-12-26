@@ -26,6 +26,10 @@ _CPU = {"sample": None}
 _PROBE_LOCK = threading.Lock()
 _PROBES = {}
 PROBE_TTL = 30 * 60
+PROBE_TTL_NOT_WEB = 2 * 60   # a program may still be starting: ask again soon
+_STAT_LOCK = threading.Lock()
+_STATS = {}        # mount point: (thread, [answer]) of the latest question
+_STATS_HUNG = {}   # mount point: when it last did not answer in time
 NOT_WEB_PORTS = {22, 25, 53, 110, 111, 139, 143, 445, 465, 587, 993, 995, 2049, 3306, 5432, 6379, 11211, 27017}
 NOT_WEB_PROCESSES = {
     "sshd", "smbd", "nmbd", "systemd-resolve", "dnsmasq", "named", "rpcbind", "rpc.mountd", "rpc.statd",
@@ -99,7 +103,8 @@ def unescape_mount(path):
 
 
 def disk_mounts(text):
-    """[(device, mount point, fs type)] of real file systems, one per device (the shortest mount point)."""
+    """[(device, mount point, fs type)] of real file systems, one per device (the shortest mount point). The type counts too:
+    a FUSE mount can call itself any device name and must not hide the real disk."""
     by_device = {}
     for line in text.splitlines():
         fields = line.split()
@@ -108,18 +113,41 @@ def disk_mounts(text):
         device, mount, kind = fields[0], unescape_mount(fields[1]), fields[2]
         if kind not in DISK_TYPES or (mount + "/").startswith(SKIP_MOUNTS):
             continue
-        known = by_device.get(device)
+        known = by_device.get((device, kind))
         if known is None or len(mount) < len(known[1]):
-            by_device[device] = (device, mount, kind)
+            by_device[(device, kind)] = (device, mount, kind)
     return sorted(by_device.values(), key=lambda item: (item[1] != "/", item[1]))
+
+
+def mount_stat(mount, timeout=2):
+    """os.statvfs, or None on an error or when the file system does not answer: a network share whose server is off
+    can block the call for good. A mount that still hangs is not asked again, so the threads do not pile up."""
+    with _STAT_LOCK:
+        waiting = _STATS.get(mount)
+        if waiting is None or not waiting[0].is_alive():
+            answer = []
+
+            def ask():
+                try:
+                    answer.append(os.statvfs(mount))
+                except OSError:
+                    pass
+
+            waiting = _STATS[mount] = (threading.Thread(target=ask, daemon=True), answer)
+            waiting[0].start()
+        elif time.monotonic() - _STATS_HUNG.get(mount, 0) < 60:
+            return None   # known to hang: do not make every refresh wait for it
+    waiting[0].join(timeout)
+    if waiting[0].is_alive():
+        _STATS_HUNG[mount] = time.monotonic()
+    return waiting[1][0] if waiting[1] else None
 
 
 def disks():
     result = []
     for device, mount, kind in disk_mounts(_read(PROC + "/self/mounts")):
-        try:
-            stat = os.statvfs(mount)
-        except OSError:
+        stat = mount_stat(mount)
+        if stat is None:
             continue
         total = stat.f_blocks * stat.f_frsize
         if total <= 0:
@@ -153,9 +181,10 @@ def status():
 HTTP_REQUEST = b"HEAD / HTTP/1.0\r\nHost: localhost\r\nUser-Agent: GaboServerAdmin\r\n\r\n"
 
 
-def _status_line(sock):
+def _status_line(sock, timeout=1.5):
     data = b""
-    while b"\n" not in data and len(data) < 64:
+    deadline = time.monotonic() + timeout   # for the whole line: the socket's own timeout starts again at every byte
+    while b"\n" not in data and len(data) < 64 and time.monotonic() < deadline:
         chunk = sock.recv(64 - len(data))
         if not chunk:
             break
@@ -224,7 +253,7 @@ def web_schemes(ports):
         key = (entry["port"], entry.get("pid"))
         with _PROBE_LOCK:
             cached = _PROBES.get(key)
-        if cached and now - cached[0] < PROBE_TTL:
+        if cached and now - cached[0] < (PROBE_TTL if cached[1] else PROBE_TTL_NOT_WEB):
             entry["web"] = cached[1]
         else:
             todo.append((key, entry))

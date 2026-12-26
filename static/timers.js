@@ -25,8 +25,9 @@ function renderTimers() {
   const withSystem = systemShown();
   const installed = state.timers.filter((timer) => (timer.group || "system") === "installed");
   const system = state.timers.filter((timer) => (timer.group || "system") !== "installed");
+  const shownSystem = withSystem ? system : system.filter(timerFailed);   // a failed one is never hidden
   const blocks = [];
-  if (installed.length || (withSystem && system.length)) {
+  if (installed.length || shownSystem.length) {
     const wrap = document.createElement("div");
     wrap.className = "table-wrap";
     const table = document.createElement("table");
@@ -34,7 +35,7 @@ function renderTimers() {
     table.innerHTML = `<thead><tr><th>${escapeHtml(t("tm_col_timer"))}</th><th>${escapeHtml(t("tm_col_next"))}</th>
       <th>${escapeHtml(t("tm_col_last"))}</th><th>${escapeHtml(t("col_status"))}</th><th>${escapeHtml(t("col_actions"))}</th></tr></thead>`;
     const body = document.createElement("tbody");
-    const groups = [["tm_installed", installed], ...(withSystem ? [["tm_system", system]] : [])];
+    const groups = [["tm_installed", installed], ["tm_system", shownSystem]];
     for (const [title, timers] of groups) {
       if (!timers.length) continue;
       const head = document.createElement("tr");
@@ -93,12 +94,12 @@ function timerRow(timer) {
 }
 
 async function runTimerNow(timer) {
-  if (!window.confirm(t("tm_run_confirm", timer.activates))) return;
+  if (!await askConfirm(t("tm_run_confirm", timer.activates), timer.summary || timer.description, t("tm_run"))) return;
   await startJob("/api/service", { action: "start", unit: timer.activates });
 }
 
 async function toggleTimer(timer, action) {
-  if (!window.confirm(t("confirm_service", t(`act_${action}`), timer.unit))) return;
+  if (!await askConfirm(t("confirm_service", t(`act_${action}`), timer.unit), timer.summary || timer.description, t(`act_${action}`))) return;
   await startJob("/api/timer", { action, unit: timer.unit });
 }
 

@@ -72,7 +72,9 @@ signature_ok() {
          "Checking the signature needs git 2.34 or newer (found: $version)."
     return 1
   fi
-  if ! out="$(git -C "$DIR" -c gpg.ssh.allowedSignersFile="$SIGNERS" verify-tag "$tag" 2>&1)"; then
+  # gpg.program=false: a tag with an OpenPGP or X.509 signature is never accepted, only the SSH keys in $SIGNERS
+  if ! out="$(git -C "$DIR" -c gpg.program=false -c gpg.x509.program=false -c gpg.ssh.allowedSignersFile="$SIGNERS" \
+    verify-tag "$tag" 2>&1)"; then
     warn "A(z) $tag kiadást nem írta alá a $SIGNERS kulcsai közül egyik sem." \
          "The release $tag is not signed by any key in $SIGNERS."
     printf '%s\n' "$out" | sed 's/^/   /' >&2
@@ -192,7 +194,13 @@ case "$CMD" in
       git -C "$DIR" log --oneline --no-decorate "$old_rev..$new_rev" 2>/dev/null | head -n 30 | sed 's/^/   /' || true
     fi
     new="$(version)"
-    bash "$DIR/install.sh" --apply
+    if ! bash "$DIR/install.sh" --apply; then
+      [ "$old_rev" != "$new_rev" ] || die "A telepítés nem sikerült." "The installation failed."
+      warn "A telepítés nem sikerült, visszaállítás: v$cur" "The installation failed, going back to v$cur"
+      git -C "$DIR" reset -q --hard "$old_rev"
+      bash "$DIR/install.sh" --apply || die "A visszaállítás sem sikerült." "Going back failed too."
+      die "A frissítés nem sikerült, a v$cur fut tovább." "The update failed; v$cur keeps running."
+    fi
     ok "Frissítve: v$cur → v$new" "Updated: v$cur → v$new"
     ;;
 

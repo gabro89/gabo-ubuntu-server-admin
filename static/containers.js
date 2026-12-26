@@ -124,7 +124,7 @@ function containerRow(item) {
 }
 
 async function updateContainer(item) {
-  if (!window.confirm(t("ct_update_confirm", item.name))) return;
+  if (!await askConfirm(t("job_container", t("act_update"), item.name), t("ct_update_confirm", item.name), t("act_update"))) return;
   await startJob("/api/container", { action: "update", name: item.name });
 }
 
@@ -149,6 +149,6 @@ async function loadContainers() {
 }
 
 async function runContainerAction(action, name) {
-  if (!window.confirm(t("confirm_container", t(`act_${action}`), name))) return;
+  if (action !== "start" && !await askConfirm(t("confirm_container", t(`act_${action}`), name), "", t(`act_${action}`))) return;
   await startJob("/api/container", { action, name });
 }

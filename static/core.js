@@ -4,9 +4,14 @@
 const $ = (selector) => document.querySelector(selector);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+const TOKEN_KEY = "gsa.csrf";
+function storedToken() {
+  try { return localStorage.getItem(TOKEN_KEY) || ""; } catch { return ""; }
+}
+
 /* everything the page shows, so a language switch can render it again */
 const state = {
-  csrf: "",
+  csrf: storedToken(),   // from the sign-in answer; sent with every request beside the cookie
   status: null,
   services: null,
   servicesError: "",
@@ -14,6 +19,7 @@ const state = {
   update: null,          // null | "checking" | "fail" | check result from /api/update
   job: null,
   jobPoll: null,
+  startedJob: "",        // the id of the task started here, until its outcome has been shown
   selfUpdating: false,
   filterText: "",
   filterKind: "all",
@@ -46,7 +52,7 @@ class ApiError extends Error {
 
 async function request(path, options = {}) {
   const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
-  if (options.method && options.method !== "GET" && state.csrf) headers["X-CSRF-Token"] = state.csrf;
+  if (state.csrf) headers["X-CSRF-Token"] = state.csrf;
   const response = await fetch(path, { ...options, headers, credentials: "same-origin" });
   let data;
   try {
@@ -82,10 +88,19 @@ function setLang(lang, persist) {
 }
 
 /* ------------------------------------------------------------------ page */
+function setToken(token) {
+  state.csrf = token;
+  try {
+    if (token) localStorage.setItem(TOKEN_KEY, token);
+    else localStorage.removeItem(TOKEN_KEY);
+  } catch { /* private mode: signed in until a reload */ }
+}
+
 function showLogin() {
-  clearInterval(state.jobPoll);
-  clearInterval(state.systemPoll);
-  state.systemPoll = null;
+  if (state.status) {   // signed out or expired: a reload leaves no server data, open dialog or running poll behind
+    window.location.reload();
+    return;
+  }
   $("#dashboard").classList.add("hidden");
   $("#logout").classList.add("hidden");
   $("#update-badge").classList.add("hidden");
@@ -98,11 +113,14 @@ function showDashboard() {
   $("#logout").classList.remove("hidden");
 }
 
+let noticeTimer = 0;
+
 function notify(text, isError = false) {
   const element = $("#notice");
   element.textContent = text;
   element.className = `message ${isError ? "error" : "success"}`;
-  window.setTimeout(() => element.classList.add("hidden"), 7000);
+  clearTimeout(noticeTimer);
+  noticeTimer = window.setTimeout(() => element.classList.add("hidden"), 7000);
 }
 
 function escapeHtml(text) {
@@ -144,9 +162,19 @@ function actionButton(label, className, onClick) {
   return button;
 }
 
-/* a confirmation window with any content; resolves to true when confirmed */
+/* disables the button while its data loads, so a press shows and cannot be repeated */
+function onRefresh(selector, load) {
+  $(selector).addEventListener("click", async (event) => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    try { await load(); } finally { button.disabled = false; }
+  });
+}
+
+/* a confirmation window with a text or any element; resolves to true when confirmed */
 function askConfirm(title, body, okLabel, danger = false) {
   const dialog = $("#confirm-dialog");
+  if (dialog.open) return Promise.resolve(false);   // a late answer must not take over a question about something else
   $("#confirm-title").textContent = title;
   $("#confirm-body").replaceChildren(body);
   const ok = $("#confirm-ok");
@@ -156,7 +184,10 @@ function askConfirm(title, body, okLabel, danger = false) {
   dialog.returnValue = "";
   dialog.showModal();
   return new Promise((resolve) => {
-    dialog.addEventListener("close", () => resolve(dialog.returnValue === "ok"), { once: true });
+    dialog.addEventListener("close", () => {
+      $("#confirm-body").replaceChildren();   // it may hold a password
+      resolve(dialog.returnValue === "ok");
+    }, { once: true });
   });
 }
 

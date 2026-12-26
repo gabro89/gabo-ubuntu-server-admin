@@ -5,11 +5,16 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - name: Python syntax and unit tests
         run: |
           python3 -m py_compile server.py admin_helper.py packages.py sysinfo.py dev/*.py
@@ -36,6 +41,8 @@ jobs:
       PW: a long ci test password
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - name: Install from the clone (non-interactive wizard)
         run: sudo GSA_PASSWORD="$PW" bash install.sh --yes --lang en --port 28100 --no-https
       - name: Service, helper and sudo rule are in place
@@ -48,16 +55,19 @@ jobs:
           sudo grep -q '^GSA_COOKIE_SECURE=0' /etc/gabo-server-admin.env
           # the web process must be able to use sudo (the sandbox options must not set "no new privileges")
           grep -q '^NoNewPrivs:[[:space:]]*0' /proc/$(systemctl show -p MainPID --value gabo-server-admin)/status
-          if [ "${{ matrix.os }}" = ubuntu-24.04 ]; then grep -q '^MemoryDenyWriteExecute=true' /etc/systemd/system/gabo-server-admin.service; fi
+          if [ "${{ matrix.os }}" = ubuntu-24.04 ]; then grep -q '^LockPersonality=true' /etc/systemd/system/gabo-server-admin.service; fi
       - name: Sign in and use the API
         run: |
           curl -sS "$BASE/api/status" | tee s.json; grep -q '"code": "auth_required"' s.json
           curl -sS -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d '{"password":"wrong"}' "$BASE/api/login" | grep -q 403
-          curl -fsS -c jar -H 'Content-Type: application/json' -d "{\"password\":\"$PW\"}" "$BASE/api/login"
-          curl -fsS -b jar "$BASE/api/status" | tee s.json
+          curl -fsS -c jar -H 'Content-Type: application/json' -d "{\"password\":\"$PW\"}" "$BASE/api/login" > login.json
+          # the later steps use this curl config: the cookie and the token of the sign-in answer
+          python3 -c 'import json; print("cookie = \"jar\"\nheader = \"X-CSRF-Token: " + json.load(open("login.json"))["csrf"] + "\"")' > auth.cfg
+          test "$(curl -s -o /dev/null -w '%{http_code}' -b jar "$BASE/api/status")" = 401   # the cookie alone is not enough
+          curl -fsS -K auth.cfg "$BASE/api/status" | tee s.json
           grep -q "\"version\": \"$(cat VERSION)\"" s.json
           grep -q '"selfupdate": true' s.json
-          curl -fsS -b jar "$BASE/api/services" > services.json
+          curl -fsS -K auth.cfg "$BASE/api/services" > services.json
           grep -q '"ssh.service"\|"cron.service"' services.json
           python3 - <<'PY'
           import json
@@ -68,8 +78,8 @@ jobs:
           own = services["gabo-server-admin.service"]
           assert own["group"] == "installed" and own["package"] == "", own
           PY
-          curl -fsS -b jar "$BASE/api/system" > system.json
-          curl -fsS -b jar "$BASE/api/ports" > ports.json
+          curl -fsS -K auth.cfg "$BASE/api/system" > system.json
+          curl -fsS -K auth.cfg "$BASE/api/ports" > ports.json
           python3 - <<'PY'
           import json
           system = json.load(open("system.json"))
@@ -81,8 +91,8 @@ jobs:
           own = [port for port in ports if port["unit"] == "gabo-server-admin.service"]
           assert own and own[0]["web"] == "http" and own[0]["scope"] == "all", own
           PY
-          curl -fsS -b jar "$BASE/api/logs?unit=gabo-server-admin.service" | grep -q 'listening on'
-          curl -sS -o /dev/null -w '%{http_code}' -b jar "$BASE/api/logs?unit=nope.service" | grep -q 502
+          curl -fsS -K auth.cfg "$BASE/api/logs?unit=gabo-server-admin.service" | grep -q 'listening on'
+          curl -sS -o /dev/null -w '%{http_code}' -K auth.cfg "$BASE/api/logs?unit=nope.service" | grep -q 502
           curl -fsS "$BASE/" | grep -q 'i18n.js'
           curl -fsS "$BASE/i18n.js" | grep -q 'Bejelentkezés'
       - name: Host header check (against DNS rebinding)
@@ -97,21 +107,19 @@ jobs:
           sudo journalctl -u gabo-server-admin -n 5 --no-pager | grep -q "Refused a request for host 'evil.example.com'"
       - name: Service action through the root helper
         run: |
-          CSRF="$(curl -fsS -b jar "$BASE/api/status" | python3 -c 'import json,sys; print(json.load(sys.stdin)["csrf"])')"
-          H=(-b jar -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF")
+          H=(-K auth.cfg -H 'Content-Type: application/json')
           curl -sS -o /dev/null -w '%{http_code}' "${H[@]}" -d '{"action":"stop","unit":"gabo-server-admin.service"}' "$BASE/api/service" | grep -q 202
-          for i in $(seq 1 20); do curl -fsS -b jar "$BASE/api/job" | grep -q '"failed"' && break; sleep 0.5; done
-          curl -fsS -b jar "$BASE/api/job" | grep -q 'protected'
+          for i in $(seq 1 20); do curl -fsS -K auth.cfg "$BASE/api/job" | grep -q '"failed"' && break; sleep 0.5; done
+          curl -fsS -K auth.cfg "$BASE/api/job" | grep -q 'protected'
           curl -fsS "${H[@]}" -d '{"action":"restart","unit":"cron.service"}' "$BASE/api/service"
-          for i in $(seq 1 20); do curl -fsS -b jar "$BASE/api/job" | grep -q '"succeeded"' && break; sleep 0.5; done
-          curl -fsS -b jar "$BASE/api/job" | grep -q '"succeeded"'
+          for i in $(seq 1 20); do curl -fsS -K auth.cfg "$BASE/api/job" | grep -q '"succeeded"' && break; sleep 0.5; done
+          curl -fsS -K auth.cfg "$BASE/api/job" | grep -q '"succeeded"'
       - name: Docker containers
         run: |
           docker run -d --name gsa-web -p 28181:80 nginx:alpine
           docker create --name gsa-idle alpine true
-          CSRF="$(curl -fsS -b jar "$BASE/api/status" | python3 -c 'import json,sys; print(json.load(sys.stdin)["csrf"])')"
-          H=(-b jar -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF")
-          curl -fsS -b jar "$BASE/api/containers" > containers.json
+          H=(-K auth.cfg -H 'Content-Type: application/json')
+          curl -fsS -K auth.cfg "$BASE/api/containers" > containers.json
           python3 - <<'PY'
           import json
           answer = json.load(open("containers.json"))
@@ -123,26 +131,25 @@ jobs:
           assert any(port["port"] == 28181 and port["web"] == "http" for port in web["ports"]), web["ports"]
           assert by_name["gsa-idle"]["state"] == "created", by_name["gsa-idle"]
           PY
-          curl -fsS -b jar "$BASE/api/container-logs?name=gsa-web" | python3 -c 'import json,sys; log = json.load(sys.stdin)["log"]; print(log[-300:]); assert "nginx" in log and not log.startswith(chr(34))'
-          curl -sS -o /dev/null -w '%{http_code}' -b jar "$BASE/api/container-logs?name=--help" | grep -q 400
-          curl -sS -o /dev/null -w '%{http_code}' -b jar "$BASE/api/container-logs?name=nope" | grep -q 502
+          curl -fsS -K auth.cfg "$BASE/api/container-logs?name=gsa-web" | python3 -c 'import json,sys; log = json.load(sys.stdin)["log"]; print(log[-300:]); assert "nginx" in log and not log.startswith(chr(34))'
+          curl -sS -o /dev/null -w '%{http_code}' -K auth.cfg "$BASE/api/container-logs?name=--help" | grep -q 400
+          curl -sS -o /dev/null -w '%{http_code}' -K auth.cfg "$BASE/api/container-logs?name=nope" | grep -q 502
           curl -fsS "${H[@]}" -d '{"action":"stop","name":"gsa-web"}' "$BASE/api/container"
-          for i in $(seq 1 40); do curl -fsS -b jar "$BASE/api/job" | grep -q '"succeeded"' && break; sleep 0.5; done
-          curl -fsS -b jar "$BASE/api/job" | grep -q '"succeeded"'
+          for i in $(seq 1 40); do curl -fsS -K auth.cfg "$BASE/api/job" | grep -q '"succeeded"' && break; sleep 0.5; done
+          curl -fsS -K auth.cfg "$BASE/api/job" | grep -q '"succeeded"'
           test "$(docker inspect -f '{{.State.Running}}' gsa-web)" = false
           curl -sS -o /dev/null -w '%{http_code}' "${H[@]}" -d '{"action":"rm","name":"gsa-web"}' "$BASE/api/container" | grep -q 400
           curl -fsS "${H[@]}" -d '{"action":"start","name":"gsa-nope"}' "$BASE/api/container"
-          for i in $(seq 1 20); do curl -fsS -b jar "$BASE/api/job" | grep -q '"failed"' && break; sleep 0.5; done
-          curl -fsS -b jar "$BASE/api/job" | grep -q 'Unknown container'
+          for i in $(seq 1 20); do curl -fsS -K auth.cfg "$BASE/api/job" | grep -q '"failed"' && break; sleep 0.5; done
+          curl -fsS -K auth.cfg "$BASE/api/job" | grep -q 'Unknown container'
           docker rm -f gsa-web gsa-idle
       - name: Compose container update and delete
         run: |
           sudo mkdir -p /opt/gsa-compose
           printf 'services:\n  web:\n    image: nginx:alpine\n    ports: ["28182:80"]\n' | sudo tee /opt/gsa-compose/compose.yaml
           sudo docker compose -p gsatest -f /opt/gsa-compose/compose.yaml up -d
-          CSRF="$(curl -fsS -b jar "$BASE/api/status" | python3 -c 'import json,sys; print(json.load(sys.stdin)["csrf"])')"
-          H=(-b jar -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF")
-          wait_job() { for i in $(seq 1 240); do curl -fsS -b jar "$BASE/api/job" | grep -q '"status": "running"' || break; sleep 0.5; done; curl -fsS -b jar "$BASE/api/job" | tee job.json; echo; }
+          H=(-K auth.cfg -H 'Content-Type: application/json')
+          wait_job() { for i in $(seq 1 240); do curl -fsS -K auth.cfg "$BASE/api/job" | grep -q '"status": "running"' || break; sleep 0.5; done; curl -fsS -K auth.cfg "$BASE/api/job" | tee job.json; echo; }
           curl -fsS "${H[@]}" -d '{"action":"update","name":"gsatest-web-1"}' "$BASE/api/container"
           wait_job; grep -q '"succeeded"' job.json
           curl -fsS "${H[@]}" -d '{"action":"remove","name":"gsatest-web-1"}' "$BASE/api/container"
@@ -151,14 +158,13 @@ jobs:
       - name: Package update, removal preview and removal
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq hello
-          CSRF="$(curl -fsS -b jar "$BASE/api/status" | python3 -c 'import json,sys; print(json.load(sys.stdin)["csrf"])')"
-          H=(-b jar -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF")
-          wait_job() { for i in $(seq 1 600); do curl -fsS -b jar "$BASE/api/job" | grep -q '"status": "running"' || break; sleep 0.5; done; curl -fsS -b jar "$BASE/api/job" | tee job.json; echo; }
-          curl -fsS -b jar "$BASE/api/remove-preview?package=cron" | tee p.json; echo
+          H=(-K auth.cfg -H 'Content-Type: application/json')
+          wait_job() { for i in $(seq 1 600); do curl -fsS -K auth.cfg "$BASE/api/job" | grep -q '"status": "running"' || break; sleep 0.5; done; curl -fsS -K auth.cfg "$BASE/api/job" | tee job.json; echo; }
+          curl -fsS -K auth.cfg "$BASE/api/remove-preview?package=cron" | tee p.json; echo
           python3 -c 'import json; p = json.load(open("p.json")); assert p["blocked"] and "cron" in p["remove"], p'
-          curl -fsS -b jar "$BASE/api/remove-preview?package=hello" | tee p.json; echo
+          curl -fsS -K auth.cfg "$BASE/api/remove-preview?package=hello" | tee p.json; echo
           python3 -c 'import json; p = json.load(open("p.json")); assert p["remove"] == ["hello"] and not p["blocked"], p'
-          curl -sS -o /dev/null -w '%{http_code}' -b jar "$BASE/api/remove-preview?package=-y" | grep -q 400
+          curl -sS -o /dev/null -w '%{http_code}' -K auth.cfg "$BASE/api/remove-preview?package=-y" | grep -q 400
           curl -fsS "${H[@]}" -d '{"package":"cron"}' "$BASE/api/remove"
           wait_job; grep -q '"failed"' job.json; grep -q 'base system' job.json
           dpkg -s cron >/dev/null
@@ -169,10 +175,9 @@ jobs:
           ! dpkg -s hello 2>/dev/null | grep -q '^Status: install ok installed'
       - name: Timers
         run: |
-          CSRF="$(curl -fsS -b jar "$BASE/api/status" | python3 -c 'import json,sys; print(json.load(sys.stdin)["csrf"])')"
-          H=(-b jar -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF")
-          wait_job() { for i in $(seq 1 240); do curl -fsS -b jar "$BASE/api/job" | grep -q '"status": "running"' || break; sleep 0.5; done; curl -fsS -b jar "$BASE/api/job" | tee job.json; echo; }
-          curl -fsS -b jar "$BASE/api/timers" > timers.json
+          H=(-K auth.cfg -H 'Content-Type: application/json')
+          wait_job() { for i in $(seq 1 240); do curl -fsS -K auth.cfg "$BASE/api/job" | grep -q '"status": "running"' || break; sleep 0.5; done; curl -fsS -K auth.cfg "$BASE/api/job" | tee job.json; echo; }
+          curl -fsS -K auth.cfg "$BASE/api/timers" > timers.json
           python3 - <<'PY'
           import json
           timers = {t["unit"]: t for t in json.load(open("timers.json"))}
@@ -194,16 +199,15 @@ jobs:
           test "$(systemctl is-enabled "$TIMER")" = enabled
           curl -fsS "${H[@]}" -d "{\"action\":\"start\",\"unit\":\"$SERVICE\"}" "$BASE/api/service"
           wait_job; grep -q '"succeeded"' job.json
-          curl -fsS -b jar "$BASE/api/timers" | python3 -c "import json,sys; t = {x['unit']: x for x in json.load(sys.stdin)}['$TIMER']; print(t); assert t['result'] == 'success', t"
+          curl -fsS -K auth.cfg "$BASE/api/timers" | python3 -c "import json,sys; t = {x['unit']: x for x in json.load(sys.stdin)}['$TIMER']; print(t); assert t['result'] == 'success', t"
           curl -fsS "${H[@]}" -d '{"action":"disable","unit":"gabo-server-admin-autoupdate.timer"}' "$BASE/api/timer"
           wait_job; grep -q '"failed"' job.json; grep -q 'protected' job.json
           curl -sS -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d '{}' "$BASE/api/shutdown" | grep -q 401
       - name: Wake-on-LAN and scheduled power-on (never a real shutdown)
         run: |
-          CSRF="$(curl -fsS -b jar "$BASE/api/status" | python3 -c 'import json,sys; print(json.load(sys.stdin)["csrf"])')"
-          H=(-b jar -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF")
-          wait_job() { for i in $(seq 1 600); do curl -fsS -b jar "$BASE/api/job" | grep -q '"status": "running"' || break; sleep 0.5; done; curl -fsS -b jar "$BASE/api/job" | tee job.json; echo; }
-          curl -fsS -b jar "$BASE/api/power" | tee power.json; echo
+          H=(-K auth.cfg -H 'Content-Type: application/json')
+          wait_job() { for i in $(seq 1 600); do curl -fsS -K auth.cfg "$BASE/api/job" | grep -q '"status": "running"' || break; sleep 0.5; done; curl -fsS -K auth.cfg "$BASE/api/job" | tee job.json; echo; }
+          curl -fsS -K auth.cfg "$BASE/api/power" | tee power.json; echo
           python3 - <<'PY'
           import json
           p = json.load(open("power.json"))
@@ -236,11 +240,10 @@ jobs:
           systemctl is-system-running || true
       - name: Recommended programs
         run: |
-          CSRF="$(curl -fsS -b jar "$BASE/api/status" | python3 -c 'import json,sys; print(json.load(sys.stdin)["csrf"])')"
-          H=(-b jar -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF")
-          wait_job() { for i in $(seq 1 1200); do curl -fsS -b jar "$BASE/api/job" | grep -q '"status": "running"' || break; sleep 0.5; done; curl -fsS -b jar "$BASE/api/job" | tee job.json; echo; }
+          H=(-K auth.cfg -H 'Content-Type: application/json')
+          wait_job() { for i in $(seq 1 1200); do curl -fsS -K auth.cfg "$BASE/api/job" | grep -q '"status": "running"' || break; sleep 0.5; done; curl -fsS -K auth.cfg "$BASE/api/job" | tee job.json; echo; }
           app() { curl -fsS "${H[@]}" -d "$1" "$BASE/api/app" >/dev/null; wait_job; grep -q '"succeeded"' job.json; }
-          status() { curl -fsS -b jar "$BASE/api/apps" | python3 -c "import json,sys; s = json.load(sys.stdin); print(s['$1']); assert $2, s['$1']"; }
+          status() { curl -fsS -K auth.cfg "$BASE/api/apps" | python3 -c "import json,sys; s = json.load(sys.stdin); print(s['$1']); assert $2, s['$1']"; }
           status jellyfin 'not s["jellyfin"]["installed"]'
           curl -sS -o /dev/null -w '%{http_code}' "${H[@]}" -d '{"action":"install","id":"nope-x"}' "$BASE/api/app" | grep -q 202
           wait_job; grep -q 'Unknown program' job.json
@@ -257,9 +260,9 @@ jobs:
           for i in $(seq 1 60); do curl -fsS -o /dev/null http://127.0.0.1:3001/ && break; sleep 1; done
           curl -fsS -o /dev/null http://127.0.0.1:3001/
           # its port is published only on the home network address and 127.0.0.1, never on every address
-          cat /srv/gabo-apps/uptime-kuma/compose.yaml
-          grep -q '"127.0.0.1:3001:3001"' /srv/gabo-apps/uptime-kuma/compose.yaml
-          if grep -qE '^ *- "[0-9]+:[0-9]+' /srv/gabo-apps/uptime-kuma/compose.yaml; then echo 'a port on every address'; exit 1; fi
+          sudo cat /srv/gabo-apps/uptime-kuma/compose.yaml
+          sudo grep -q '"127.0.0.1:3001:3001"' /srv/gabo-apps/uptime-kuma/compose.yaml
+          if sudo grep -qE '^ *- "[0-9]+:[0-9]+' /srv/gabo-apps/uptime-kuma/compose.yaml; then echo 'a port on every address'; exit 1; fi
           test "$(cat /proc/sys/net/ipv4/ip_nonlocal_bind)" = 1
           status uptime-kuma 'not s["uptime-kuma"]["rebind"] and "*" not in s["uptime-kuma"]["binds"]'
           # installed by an earlier version (every address): it is offered and done
@@ -279,7 +282,8 @@ jobs:
           test "$(curl -s -o /dev/null -w '%{http_code}' "${H[@]}" -d '{"action":"x"}' "$BASE/api/tailscale-https")" = 400
           app '{"action":"remove","id":"uptime-kuma"}'
           status uptime-kuma 'not s["uptime-kuma"]["installed"]'
-          test -d /srv/gabo-apps/uptime-kuma/data
+          sudo test -d /srv/gabo-apps/uptime-kuma/data
+          test "$(stat -c '%a' /srv/gabo-apps/uptime-kuma)" = 700
           app '{"action":"remove","id":"samba"}'
           status samba 'not s["samba"]["installed"]'
           app '{"action":"remove","id":"fail2ban"}'
@@ -294,18 +298,17 @@ jobs:
       - name: Sessions survive a restart
         run: |
           sudo systemctl restart gabo-server-admin
-          for i in $(seq 1 20); do curl -fsS -b jar "$BASE/api/status" >/dev/null 2>&1 && break; sleep 0.5; done
-          curl -fsS -b jar "$BASE/api/status" | grep -q '"authenticated": true'
+          for i in $(seq 1 20); do curl -fsS -K auth.cfg "$BASE/api/status" >/dev/null 2>&1 && break; sleep 0.5; done
+          curl -fsS -K auth.cfg "$BASE/api/status" | grep -q '"authenticated": true'
       - name: Update from the UI (systemd path unit)
         run: |
-          CSRF="$(curl -fsS -b jar "$BASE/api/status" | python3 -c 'import json,sys; print(json.load(sys.stdin)["csrf"])')"
-          curl -fsS -b jar -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF" -d '{}' "$BASE/api/selfupdate"
+          curl -fsS -K auth.cfg -H 'Content-Type: application/json' -d '{}' "$BASE/api/selfupdate"
           for i in $(seq 1 90); do sudo grep -q '^== exit' /var/log/gabo-server-admin-update.log 2>/dev/null && break; sleep 1; done
           sudo cat /var/log/gabo-server-admin-update.log
           sudo grep -q '^== exit 0' /var/log/gabo-server-admin-update.log
           sudo test ! -e /var/lib/gabo-server-admin/update-request
-          for i in $(seq 1 20); do curl -fsS -b jar "$BASE/api/selfupdate" >/dev/null 2>&1 && break; sleep 0.5; done
-          curl -fsS -b jar "$BASE/api/selfupdate" | grep -q '"done": true'
+          for i in $(seq 1 20); do curl -fsS -K auth.cfg "$BASE/api/selfupdate" >/dev/null 2>&1 && break; sleep 0.5; done
+          curl -fsS -K auth.cfg "$BASE/api/selfupdate" | grep -q '"done": true'
       - name: Updates only to a signed release
         run: |
           D=/opt/gabo-ubuntu-server-admin
@@ -339,16 +342,15 @@ jobs:
           sudo bash /opt/gabo-ubuntu-server-admin/install.sh --yes
           sudo grep -q '^GSA_PORT=28100' /etc/gabo-server-admin.env
           sudo grep -q '^GSA_ALLOWED_HOSTS=admin.example.com' /etc/gabo-server-admin.env
-          curl -fsS -b jar "$BASE/api/status" | grep -q '"authenticated": true'
+          curl -fsS -K auth.cfg "$BASE/api/status" | grep -q '"authenticated": true'
           IP="$(hostname -I | awk '{print $1}')"
           test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: admin.example.com' "http://$IP:28100/")" = 200
       # last: switching on may start the daily apt job at once, and its lock would get in the way of other steps
       - name: Automatic security updates
         run: |
-          CSRF="$(curl -fsS -b jar "$BASE/api/status" | python3 -c 'import json,sys; print(json.load(sys.stdin)["csrf"])')"
-          H=(-b jar -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF")
-          wait_job() { for i in $(seq 1 1200); do curl -fsS -b jar "$BASE/api/job" | grep -q '"status": "running"' || break; sleep 0.5; done; curl -fsS -b jar "$BASE/api/job" | tee job.json; echo; }
-          au() { curl -fsS -b jar "$BASE/api/auto-updates" | tee au.json; echo; }
+          H=(-K auth.cfg -H 'Content-Type: application/json')
+          wait_job() { for i in $(seq 1 1200); do curl -fsS -K auth.cfg "$BASE/api/job" | grep -q '"status": "running"' || break; sleep 0.5; done; curl -fsS -K auth.cfg "$BASE/api/job" | tee job.json; echo; }
+          au() { curl -fsS -K auth.cfg "$BASE/api/auto-updates" | tee au.json; echo; }
           au; apt-config dump | grep -i periodic || true
           python3 -c "import json; a = json.load(open('au.json')); assert a['available'] and isinstance(a['problems'], list), a"
           curl -fsS "${H[@]}" -d '{"action":"disable"}' "$BASE/api/auto-updates"
@@ -363,7 +365,7 @@ jobs:
           # right after switching on, systemd may not have worked out the timer's next run yet
           for i in $(seq 1 20); do python3 -c "import json; assert json.load(open('au.json'))['next']" 2>/dev/null && break; sleep 1; au >/dev/null; done
           python3 -c "import json; a = json.load(open('au.json')); assert a['next'], a"
-          curl -fsS -b jar "$BASE/api/auto-updates-log" | python3 -c "import json,sys; assert 'log' in json.load(sys.stdin)"
+          curl -fsS -K auth.cfg "$BASE/api/auto-updates-log" | python3 -c "import json,sys; assert 'log' in json.load(sys.stdin)"
           curl -sS -o /dev/null -w '%{http_code}' "${H[@]}" -d '{"action":"x"}' "$BASE/api/auto-updates" | grep -q 400
       - name: Log on failure
         if: failure()

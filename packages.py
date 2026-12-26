@@ -202,13 +202,15 @@ def upgradable():
             return _CACHE["upgrades"]
     try:
         result = subprocess.run(
-            ["apt-get", "-s", "-o", "Debug::NoLocking=1", "upgrade"],
+            ["apt-get", "-s", "-o", "Debug::NoLocking=1", "--with-new-pkgs", "upgrade"],
             capture_output=True, text=True, timeout=60, check=False,
             env=dict(os.environ, LC_ALL="C"),
         )
-        upgrades = parse_simulated_upgrade(result.stdout) if result.returncode == 0 else {}
     except (OSError, subprocess.SubprocessError):
-        upgrades = {}
+        result = None
+    if result is None or result.returncode:   # e.g. apt is busy: the last good answer, and ask again next time
+        return _CACHE["upgrades"]
+    upgrades = parse_simulated_upgrade(result.stdout)
     with _LOCK:
         _CACHE.update(upgrades_key=key, upgrades=upgrades)
     return upgrades
@@ -245,7 +247,7 @@ def enrich(services):
     packages, base, owners = facts["packages"], facts["base"], facts["owners"]
     upgrades = upgradable() if packages else {}
     for service in services:
-        unit = service["unit"]
+        unit = re.sub(r"@.+\.service$", "@.service", service["unit"])   # an instance belongs to its template's package
         service.update(group="system", package="", version="", newVersion="", summary="", details="", homepage="",
                        removable=False, category=category(unit))
         snap = snap_info(unit)

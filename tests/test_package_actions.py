@@ -74,5 +74,14 @@ class CategoryTests(unittest.TestCase):
         self.assertEqual(packages.category("named.service", "bind9"), "network")
 
 
+class SambaConfigTests(unittest.TestCase):
+    def test_a_reinstall_replaces_only_our_share(self):
+        block = admin_helper.SAMBA_MARK_BEGIN + "\n[share]\n   new = 1\n" + admin_helper.SAMBA_MARK_END
+        first = admin_helper.replace_samba_share("[global]\n", block.replace("new", "old"))
+        again = admin_helper.replace_samba_share(first + "\n[mine]\n   path = /x\n", block)
+        self.assertEqual(again, "[global]\n\n" + block + "\n\n[mine]\n   path = /x\n")
+        self.assertEqual(admin_helper.replace_samba_share(again, block), again)
+
+
 if __name__ == "__main__":
     unittest.main()

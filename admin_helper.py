@@ -20,6 +20,7 @@ TIMER_PROPERTIES = ("Id", "Description", "ActiveState", "UnitFileState", "NextEl
 TIMER_SERVICE_PROPERTIES = ("Id", "ActiveState", "Result", "ExecMainStatus")
 DOCKER_PATHS = ("/usr/bin/docker", "/usr/local/bin/docker", "/snap/bin/docker")
 CONTAINER_ACTIONS = ("start", "stop", "restart", "update", "remove")
+COMPOSE_LABEL = "com.docker.compose.project."
 PACKAGE_RE = re.compile(r"^[a-z0-9][a-z0-9+.-]{0,127}$")
 # never removed from the UI, whatever apt would like to take with them
 PROTECTED_PACKAGES = {
@@ -70,18 +71,42 @@ def run(command, timeout=120):
     return result
 
 
+def apt_update(log=None):
+    """Refreshes the package lists. With a log (before an install) one broken repository is only noted there: apt still
+    refreshes the others, and the install itself fails if it really cannot go on."""
+    deadline = time.monotonic() + APT_LOCK_WAIT
+    while True:
+        try:
+            run([APT_GET, "update"], timeout=30 * 60)
+            return
+        except RuntimeError as error:
+            # DPkg::Lock::Timeout does not cover the lock of the lists, which the daily apt job also takes
+            if "/lists/lock" in str(error) and time.monotonic() < deadline:
+                time.sleep(5)
+                continue
+            if log is None:
+                raise
+            log.append("apt-get update: " + str(error))
+            return
+
+
 def service_inventory():
     files = run(["/usr/bin/systemctl", "list-unit-files", "--type=service", "--no-pager", "--no-legend"])
     units = {}
     for line in files.stdout.splitlines():
         fields = line.split()
-        if len(fields) >= 2 and fields[0].endswith(".service"):
+        if len(fields) >= 2 and fields[0].endswith(".service") and not fields[0].endswith("@.service"):   # no templates
             units[fields[0]] = {"unit": fields[0], "enabled": fields[1] in ("enabled", "enabled-runtime"), "enablement": fields[1]}
 
     # --plain: without it failed units start with a "●" mark and would not be recognised
     active = run(["/usr/bin/systemctl", "list-units", "--type=service", "--all", "--plain", "--no-pager", "--no-legend"])
     apply_unit_states(units, active.stdout)
+    instances = [name for name, item in units.items() if "enabled" not in item]   # e.g. wg-quick@wg0.service
+    for item in systemctl_show(instances, ("Id", "UnitFileState")):
+        if item.get("Id") in units:
+            units[item["Id"]]["enabled"] = item.get("UnitFileState") in ("enabled", "enabled-runtime")
     for item in units.values():
+        item.setdefault("enabled", False)
         item.setdefault("active", "unknown")
         item.setdefault("description", "")
         item["protected"] = item["unit"] == APP_UNIT
@@ -89,9 +114,12 @@ def service_inventory():
 
 
 def apply_unit_states(units, text):
-    """Fills active state and description from `systemctl list-units` output (UNIT LOAD ACTIVE SUB DESCRIPTION)."""
+    """Fills active state and description from `systemctl list-units` output (UNIT LOAD ACTIVE SUB DESCRIPTION).
+    Adds the loaded instances of templates (postgresql@16-main.service): `list-unit-files` lists only the template."""
     for line in text.splitlines():
         fields = line.lstrip("●*× ").split(None, 4)
+        if len(fields) >= 4 and "@" in fields[0] and fields[1] == "loaded" and SERVICE_RE.fullmatch(fields[0]):
+            units.setdefault(fields[0], {"unit": fields[0]})
         if len(fields) >= 4 and fields[0] in units:
             units[fields[0]]["active"] = fields[2]
             units[fields[0]]["sub"] = fields[3]
@@ -285,8 +313,9 @@ def remove_package(name):
 
 
 def check_package_updates():
-    run(["/usr/bin/apt-get", "update"], timeout=30 * 60)
-    result = run(["/usr/bin/apt-get", "-s", "upgrade"], timeout=5 * 60)
+    """--with-new-pkgs (as in `apt upgrade`): without it a new kernel, which is a new package, is left out silently."""
+    apt_update()
+    result = run(["/usr/bin/apt-get", "-s", "--with-new-pkgs", "upgrade"], timeout=5 * 60)
     updates = []
     for line in result.stdout.splitlines():
         if not line.startswith("Inst "):
@@ -400,7 +429,7 @@ def auto_updates_config(text, unattended):
 def set_auto_updates(enable):
     log = []
     if enable and not package_installed("unattended-upgrades"):
-        run(["/usr/bin/apt-get", "update"], timeout=30 * 60)
+        apt_update(log)
         apt_install(["unattended-upgrades"], log)
     try:
         current = open(AUTO_UPDATES_CONF, encoding="utf-8").read()
@@ -542,7 +571,7 @@ def set_wol(iface, enable):
         raise ValueError("Invalid network interface.")
     log = []
     if enable and not ethtool_binary():
-        run(["/usr/bin/apt-get", "update"], timeout=30 * 60)
+        apt_update(log)
         apt_install(["ethtool"], log)
     card = next((card for card in network_cards() if card["name"] == iface), None)
     if not card:
@@ -806,10 +835,15 @@ def update_container(name):
     """Pulls the newer image of a Compose container and recreates it when there was one."""
     docker, name = known_container(name)
     labels = container_labels(docker, name)
+    # An image can carry labels too. Compose sets these two only on containers, so on an image they are forged: they
+    # would make root run a compose file that the image's author chose.
+    image = run([docker, "inspect", "--format", "{{.Image}}", name], timeout=30).stdout.strip()
+    if any(COMPOSE_LABEL + key in container_labels(docker, image) for key in ("working_dir", "config_files")):
+        raise ValueError("The image of this container sets Compose labels itself, so it is not updated here.")
     project = labels.get("com.docker.compose.project", "")
     service = labels.get("com.docker.compose.service", "")
-    folder = labels.get("com.docker.compose.project.working_dir", "")
-    files = [item for item in labels.get("com.docker.compose.project.config_files", "").split(",") if item]
+    folder = labels.get(COMPOSE_LABEL + "working_dir", "")
+    files = [item for item in labels.get(COMPOSE_LABEL + "config_files", "").split(",") if item]
     if not (project and service and folder):
         raise ValueError("Only containers started with Docker Compose can be updated here.")
     compose = compose_command(docker)
@@ -817,6 +851,7 @@ def update_container(name):
         raise ValueError("Docker Compose is not installed.")
     command = compose + ["-p", project, "--project-directory", folder]
     for path in files:
+        path = os.path.join(folder, path)   # docker-compose v1 may store a relative one
         if not os.path.isfile(path):
             raise ValueError("The Compose file is missing: " + path)
         command += ["-f", path]
@@ -975,7 +1010,7 @@ def ensure_docker(log):
     docker = docker_binary()
     if docker and compose_command(docker):
         return docker
-    run(["/usr/bin/apt-get", "update"], timeout=30 * 60)
+    apt_update(log)
     if not docker:
         apt_install(["docker.io"], log)
     docker = docker_binary()
@@ -1026,7 +1061,7 @@ def write_file(path, text, mode=0o644):
 # `tailscale serve` and the panel's own checks).
 NONLOCAL_BIND = "/proc/sys/net/ipv4/ip_nonlocal_bind"
 NONLOCAL_BIND_CONF = "/etc/sysctl.d/60-gabo-server-admin.conf"
-PUBLISHED_LINE_RE = re.compile(r'^\s*- "(?:(\d{1,3}(?:\.\d{1,3}){3}):)?\d+:\d+(?:/\w+)?"\s*$', re.M)
+PUBLISHED_LINE_RE = re.compile(r'^[ \t]*- "(?:(\d{1,3}(?:\.\d{1,3}){3}):)?(\d+):(\d+)(?:/(\w+))?"[ \t]*(?:\n|\Z)', re.M)
 
 
 def is_lan(address):
@@ -1071,6 +1106,24 @@ def compose_ports(ports, binds):
                      for address in binds for host, inside, proto in ports)
 
 
+def rebind_compose(text, ports, binds):
+    """compose.yaml with the program's own ports on the given addresses. Everything else in it stays, because the user
+    may have edited it: other ports with an address too, only those on every address are moved."""
+    own = {(str(inside), proto) for _, inside, proto in ports}
+    done = set()
+
+    def replace(match):
+        address, host, inside, proto = match.group(1), match.group(2), match.group(3), match.group(4) or "tcp"
+        if address and (inside, proto) not in own:
+            return match.group(0)
+        if (host, inside, proto) in done:
+            return ""
+        done.add((host, inside, proto))
+        return compose_ports([(host, inside, proto)], binds) + "\n"
+
+    return PUBLISHED_LINE_RE.sub(replace, text)
+
+
 def bound_addresses(compose_text):
     """The addresses a compose.yaml publishes ports on; "*" for a port on every address (installed before 0.16)."""
     found = []
@@ -1106,11 +1159,14 @@ def allow_nonlocal_bind(log):
             handle.write("1")
 
 
-def app_compose(docker, app_id, app, binds):
-    """Writes the program's folder and compose.yaml; returns the folder and the `docker compose` command for it."""
+def app_compose(docker, app_id, app, binds, rebind=False):
+    """Writes the program's folder and compose.yaml; returns the folder and the `docker compose` command for it.
+    rebind: only the ports change in the existing file. An install writes a new one and keeps an edited old one."""
     folder = os.path.join(APPS_DIR, app_id)
     os.makedirs(folder, exist_ok=True)
     os.chmod(APPS_DIR, 0o755)
+    # programs write their databases and keys readable for everyone (Vaultwarden): keep other accounts out here
+    os.chmod(folder, 0o755 if app.get("owned") else 0o700)
     values = {"media": MEDIA_DIR, "hostname": os.uname().nodename, "uid": 0, "gid": 0,
               "ports": compose_ports(app.get("ports", []), binds)}
     if app.get("owned"):
@@ -1121,10 +1177,19 @@ def app_compose(docker, app_id, app, binds):
         os.makedirs(path, exist_ok=True)
         if app.get("owned"):
             os.chown(path, values["uid"], values["gid"])
+            os.chmod(path, 0o700)
     if app.get("media"):
         os.makedirs(MEDIA_DIR, exist_ok=True)
     compose_file = os.path.join(folder, "compose.yaml")
-    write_file(compose_file, app["compose"].format(**values))
+    text, current = app["compose"].format(**values), ""
+    if os.path.isfile(compose_file):
+        with open(compose_file, encoding="utf-8") as handle:
+            current = rebind_compose(handle.read(), app.get("ports", []), binds)
+    if current and rebind:
+        text = current
+    elif current and current != text:
+        os.replace(compose_file, compose_file + time.strftime(".bak-%Y%m%d-%H%M%S"))
+    write_file(compose_file, text)
     return folder, compose_command(docker) + ["-p", app_id, "--project-directory", folder, "-f", compose_file]
 
 
@@ -1139,6 +1204,13 @@ def fail2ban_setup(log):
                "[sshd]\nbackend = systemd\n")
     log.append("{} written; fail2ban reads the systemd journal.".format(FAIL2BAN_JAIL))
     run(["/usr/bin/systemctl", "restart", "fail2ban.service"], timeout=120)
+
+
+def replace_samba_share(config, block):
+    """smb.conf with our share as `block`, in place of an earlier one; everything around it stays."""
+    before, begin, rest = config.partition(SAMBA_MARK_BEGIN)
+    after = rest.partition(SAMBA_MARK_END)[2] if begin else ""
+    return before.rstrip("\n") + "\n\n" + block + "\n" + ("\n" + after.lstrip("\n") if after.strip() else "")
 
 
 def samba_setup(password, log):
@@ -1158,6 +1230,8 @@ def samba_setup(password, log):
         "   read only = no",
         "   browseable = yes",
         "   valid users = " + user.pw_name,
+        # the firewall rules help only when a firewall is on; 100.64.0.0/10 and fd7a:…: Tailscale
+        "   hosts allow = 127.0.0.1 ::1 " + " ".join(LAN_NETS) + " 100.64.0.0/10 fd7a:115c:a1e0::/48 fe80::/10",
         "   force user = " + user.pw_name,
         "   create mask = 0664",
         "   directory mask = 2775",
@@ -1165,9 +1239,7 @@ def samba_setup(password, log):
     ])
     with open("/etc/samba/smb.conf", encoding="utf-8") as handle:
         config = handle.read()
-    if SAMBA_MARK_BEGIN in config:
-        config = config[:config.index(SAMBA_MARK_BEGIN)].rstrip("\n")
-    write_file("/etc/samba/smb.conf", config.rstrip("\n") + "\n\n" + block + "\n")
+    write_file("/etc/samba/smb.conf", replace_samba_share(config, block))
     subprocess.run(["/usr/bin/smbpasswd", "-a", "-s", user.pw_name], input=password + "\n" + password + "\n",
                    capture_output=True, text=True, timeout=60, check=True)
     run(["/usr/bin/smbpasswd", "-e", user.pw_name], timeout=60)
@@ -1177,14 +1249,16 @@ def samba_setup(password, log):
 
 def tailscale_repository(log):
     import urllib.request
-    codename = ""
+    codename, system = "", ""
     with open("/etc/os-release", encoding="utf-8") as handle:
         for line in handle:
             if line.startswith("VERSION_CODENAME="):
                 codename = line.split("=", 1)[1].strip().strip('"')
+            elif line.startswith("ID="):
+                system = line.split("=", 1)[1].strip().strip('"')
     if not re.fullmatch(r"[a-z]+", codename):
         raise RuntimeError("Unknown Ubuntu release.")
-    base = "https://pkgs.tailscale.com/stable/ubuntu/" + codename
+    base = "https://pkgs.tailscale.com/stable/{}/{}".format("debian" if system == "debian" else "ubuntu", codename)
     with urllib.request.urlopen(base + ".noarmor.gpg", timeout=60) as response:
         key = response.read(1 << 20)
     with open(TAILSCALE_KEYRING, "wb") as handle:
@@ -1201,10 +1275,13 @@ def tailscale_repository(log):
 def dns_stub_listener(enable):
     """AdGuard Home answers DNS on port 53, where Ubuntu's own resolver listens by default."""
     if enable:
-        if os.path.exists(RESOLVED_DROPIN):
-            os.remove(RESOLVED_DROPIN)
+        if not os.path.exists(RESOLVED_DROPIN):
+            return   # never switched off
+        os.remove(RESOLVED_DROPIN)
         target = "../run/systemd/resolve/stub-resolv.conf"
     else:
+        if not unit_active("systemd-resolved.service"):
+            return   # something else manages /etc/resolv.conf: leave it
         write_file(RESOLVED_DROPIN, "[Resolve]\nDNSStubListener=no\n")
         target = "/run/systemd/resolve/resolv.conf"
     if os.path.islink("/etc/resolv.conf") or not os.path.exists("/etc/resolv.conf"):
@@ -1220,7 +1297,7 @@ def install_app(app_id, options):
     if app["kind"] == "apt":
         if app.get("repo") == "tailscale":
             tailscale_repository(log)
-        run(["/usr/bin/apt-get", "update"], timeout=30 * 60)
+        apt_update(log)
         apt_install(app["packages"], log)
         if app.get("password"):
             samba_setup(str(options.get("password", "")), log)
@@ -1239,12 +1316,12 @@ def install_app(app_id, options):
     log.append("$ docker compose pull")
     pulled = run(command + ["pull"], timeout=30 * 60)
     log.append((pulled.stdout + pulled.stderr)[-3000:])
-    if app.get("dns"):
-        dns_stub_listener(False)
     log.append("$ docker compose up -d")
     try:
+        if app.get("dns"):
+            dns_stub_listener(False)
         started = run(command + ["up", "-d"], timeout=10 * 60)
-    except RuntimeError:
+    except (RuntimeError, OSError, subprocess.SubprocessError):
         if app.get("dns"):
             dns_stub_listener(True)
         raise
@@ -1267,7 +1344,7 @@ def rebind_app(app_id):
     log = []
     allow_nonlocal_bind(log)
     binds = app_binds()
-    _, command = app_compose(docker, app_id, app, binds)
+    _, command = app_compose(docker, app_id, app, binds, rebind=True)
     log.append("$ docker compose up -d")
     started = run(command + ["up", "-d"], timeout=10 * 60)
     log.append((started.stdout + started.stderr)[-3000:])
@@ -1459,7 +1536,7 @@ def tailscale_login():
                     "/usr/bin/tailscale", "up", "--timeout=15m"], capture_output=True, timeout=30, check=False)
     for _ in range(40):
         state = tailscale_state()
-        if state["authUrl"] or state["state"] == "Running":
+        if state.get("authUrl") or state["state"] == "Running":
             return state
         time.sleep(0.5)
     return state
@@ -1524,7 +1601,7 @@ def dispatch(args):
         return check_package_updates()
     if args == ["upgrade"]:
         return run(
-            ["/usr/bin/apt-get", "-o", "Dpkg::Options::=--force-confold", "upgrade", "-y"],
+            ["/usr/bin/apt-get", "-o", "Dpkg::Options::=--force-confold", "--with-new-pkgs", "upgrade", "-y"],
             timeout=2 * 60 * 60,
         ).stdout[-12000:]
     if len(args) == 2 and args[0] == "logs":

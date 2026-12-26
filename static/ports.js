@@ -84,14 +84,14 @@ function renderPorts() {
 }
 
 async function loadPorts() {
-  state.ports = null;
   state.portsError = "";
-  renderPorts();
   try {
     state.ports = await request("/api/ports");
   } catch (error) {
+    if (error.status === 401) return;
     state.portsError = error.message;
   }
   renderPorts();
   renderServices();   // the ↗ links in the service rows
+  renderApps();       // and the programs' own addresses
 }

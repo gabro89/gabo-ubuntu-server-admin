@@ -4,6 +4,7 @@ import socket
 import tempfile
 import threading
 import unittest
+from unittest import mock
 
 import admin_helper
 import sysinfo
@@ -113,6 +114,26 @@ class StatusParsingTests(unittest.TestCase):
             ("/dev/sda1", "/boot/efi", "vfat"),
             ("/dev/sdb1", "/srv/bind", "ext4"),
         ])
+
+
+class HungMountTests(unittest.TestCase):
+    def test_a_mount_that_does_not_answer_is_skipped_and_not_asked_again(self):
+        release, asked = threading.Event(), []
+
+        def statvfs(path):
+            asked.append(path)
+            release.wait(5)
+
+        with mock.patch.object(sysinfo.os, "statvfs", statvfs, create=True):
+            self.assertIsNone(sysinfo.mount_stat("/hung", timeout=0.05))
+            self.assertIsNone(sysinfo.mount_stat("/hung", timeout=0.05))
+        release.set()
+        self.assertEqual(asked, ["/hung"])
+
+    def test_a_fuse_mount_cannot_hide_a_disk_with_the_same_name(self):
+        kinds = [kind for kind in ("ext4", "fuseblk") if kind in sysinfo.DISK_TYPES]
+        mounts = sysinfo.disk_mounts("".join("/dev/sda1 /m{} {} rw 0 0\n".format("x" * i, kind) for i, kind in enumerate(kinds)))
+        self.assertEqual(sorted(item[2] for item in mounts), sorted(kinds))
 
 
 if __name__ == "__main__":

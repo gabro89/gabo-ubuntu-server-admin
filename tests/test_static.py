@@ -21,6 +21,12 @@ class StaticFilesTest(unittest.TestCase):
         self.assertEqual(loaded[-1], "app", "app.js starts the page, so it must come last")
 
 
+    def test_no_inline_styles_or_handlers(self):
+        for path in [*STATIC.glob("*.js"), STATIC / "index.html"]:
+            found = re.findall(r'<[^>`]*\s(?:style|on[a-z]+)=[\"\'][^>]*', path.read_text(encoding="utf-8"))
+            self.assertEqual(found, [], path.name + ": the Content-Security-Policy blocks these")
+
+
 class ReleaseSignersTest(unittest.TestCase):
     def test_the_release_keys_are_an_allowed_signers_file(self):
         text = (Path(server.ROOT) / "release-signers").read_text(encoding="utf-8")

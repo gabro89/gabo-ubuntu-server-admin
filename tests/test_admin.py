@@ -79,16 +79,20 @@ class SessionStoreTests(unittest.TestCase):
             path = state / "sessions.json"
             with mock.patch.multiple(server, STATE_DIR=state, SESSIONS_FILE=path):
                 path.write_text(json.dumps({
-                    "a" * 64: {"csrf": "old-format", "expires": time.time() + 60},
-                    "b" * 64: {"csrf": "x", "expires": [1]},
-                    "c" * 64: "nonsense",
-                    "d" * 64: {"csrf": "x", "expires": time.time() + 10 * server.SESSION_SECONDS},
+                    "password": server.password_mark(),
+                    "sessions": {
+                        "a" * 64: {"csrf": "good", "expires": time.time() + 60},
+                        "b" * 64: {"csrf": "x", "expires": [1]},
+                        "c" * 64: "nonsense",
+                        "d" * 64: {"csrf": "x", "expires": time.time() + 10 * server.SESSION_SECONDS},
+                    },
                 }), encoding="utf-8")
                 server.sessions_load()
                 with server.SESSIONS_LOCK:
                     self.assertEqual(list(server.SESSIONS), ["a" * 64])
                     server.SESSIONS.clear()
-                for text in ("[]", '{"password": "x", "sessions": []}', "null"):
+                before_0_16 = json.dumps({"a" * 64: {"csrf": "x", "expires": time.time() + 60}})
+                for text in (before_0_16, "[]", '{"password": "x", "sessions": []}', "null"):
                     path.write_text(text, encoding="utf-8")
                     server.sessions_load()
                 with server.SESSIONS_LOCK:
@@ -155,6 +159,16 @@ class ServiceValidationTests(unittest.TestCase):
         self.assertEqual(units["a.service"]["description"], "Broken thing")
         self.assertEqual(units["b.service"]["active"], "active")
         self.assertEqual(units["b.service"]["sub"], "running")
+
+    def test_running_instances_of_a_template_are_added(self):
+        units = {}
+        admin_helper.apply_unit_states(units, (
+            "wg-quick@wg0.service loaded active exited WireGuard\n"
+            "gone@x.service not-found inactive dead gone@x.service\n"
+            "other.service loaded active running Not in the unit files\n"
+        ))
+        self.assertEqual(units, {"wg-quick@wg0.service": {
+            "unit": "wg-quick@wg0.service", "active": "active", "sub": "exited", "description": "WireGuard"}})
 
     def test_logs_are_allowed_for_the_own_service_but_changes_are_not(self):
         with mock.patch.object(admin_helper, "service_inventory", return_value=[
@@ -236,6 +250,7 @@ class AuthenticationApiTests(unittest.TestCase):
         )
         with urllib.request.urlopen(request) as response:
             cookie = response.headers["Set-Cookie"].split(";", 1)[0]
+            token = json.loads(response.read().decode())["csrf"]
 
         request = urllib.request.Request(
             self.base_url + "/api/reboot",
@@ -243,10 +258,15 @@ class AuthenticationApiTests(unittest.TestCase):
             headers={"Content-Type": "application/json", "Cookie": cookie},
             method="POST",
         )
-        with self.assertRaises(urllib.error.HTTPError) as forbidden:
-            urllib.request.urlopen(request)
-        self.assertEqual(forbidden.exception.code, 403)
-        forbidden.exception.close()
+        # the cookie alone (a program on another port of this server can see it) opens nothing, not even reading
+        for refused in (request, urllib.request.Request(self.base_url + "/api/selfupdate", headers={"Cookie": cookie})):
+            with self.assertRaises(urllib.error.HTTPError) as forbidden:
+                urllib.request.urlopen(refused)
+            self.assertEqual(forbidden.exception.code, 401)
+            forbidden.exception.close()
+        request = urllib.request.Request(self.base_url + "/api/selfupdate", headers={"Cookie": cookie, "X-CSRF-Token": token})
+        with urllib.request.urlopen(request) as response:
+            self.assertEqual(response.status, 200)
 
     def test_a_half_sent_request_does_not_hold_the_server(self):
         self.assertTrue(0 < server.Handler.timeout <= 60)

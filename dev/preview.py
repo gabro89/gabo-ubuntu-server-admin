@@ -7,9 +7,12 @@ The address parameters (language, which dialog to open…) are listed at the top
 
 import argparse
 import http.server
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+from server import CSP  # noqa: E402 – the preview must block what the real server blocks
 STATIC = ROOT / "static"
 MOCK = ROOT / "dev" / "mock.js"
 TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
@@ -41,6 +44,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Security-Policy", CSP)
         self.end_headers()
         self.wfile.write(body)
 

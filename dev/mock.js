@@ -120,7 +120,7 @@
   };
   window.fetch = async (path, options = {}) => {
     const data = (options.method || "GET") !== "GET" ? {}
-      : path.startsWith("/api/status") ? { authenticated: true, csrf: "x", version: "dev", lang: "hu", host: "homeserver", rebootRequired: false, updateCheck: true, selfupdate: true }
+      : path.startsWith("/api/status") ? { authenticated: true, version: "dev", lang: "hu", host: "homeserver", rebootRequired: false, updateCheck: true, selfupdate: true }
       : path.startsWith("/api/services") ? MOCK_SERVICES
       : path.startsWith("/api/timers") ? MOCK_TIMERS
       : path.startsWith("/api/power") ? MOCK_POWER

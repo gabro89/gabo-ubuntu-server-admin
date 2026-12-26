@@ -43,6 +43,7 @@ const SERVICE_FILTERS = [
   ["enabled", "f_enabled", (service) => service.enabled],
 ];
 
+const unitState = (active) => ({ failed: t("st_failed_unit"), active: t("st_active"), inactive: t("st_inactive") }[active] || active);
 const isFiltering = () => state.filterText.trim() !== "" || state.filterKind !== "all";
 const filterTest = () => (SERVICE_FILTERS.find(([id]) => id === state.filterKind) || SERVICE_FILTERS[0])[2];
 
@@ -115,6 +116,7 @@ function renderFilterChips(searched) {
     button.addEventListener("click", () => {
       state.filterKind = state.filterKind === id && id !== "all" ? "all" : id;
       renderServices();
+      $("#svc-filters").children[SERVICE_FILTERS.findIndex(([filter]) => filter === id)].focus();   // the chips are new elements
     });
     return button;
   });
@@ -261,6 +263,8 @@ function serviceDetails(service) {
   return panel;
 }
 
+const openUnits = new Set();   // rows with their details open, kept when the list is drawn again
+
 function serviceRows(service) {
   const row = document.createElement("tr");
   row.className = "svc-row";
@@ -276,13 +280,16 @@ function serviceRows(service) {
   title.className = "svc-name";
   title.setAttribute("aria-expanded", "false");
   title.innerHTML = `<span class="svc-arrow" aria-hidden="true">▸</span><strong>${escapeHtml(service.unit)}</strong>`;
-  const toggle = () => {
-    const open = infoRow.classList.toggle("hidden") === false;
+  const setOpen = (open) => {
+    infoRow.classList.toggle("hidden", !open);
+    if (open) openUnits.add(service.unit);
+    else openUnits.delete(service.unit);
     if (open && !infoCell.childElementCount) infoCell.append(serviceDetails(service));
     title.setAttribute("aria-expanded", String(open));
     row.classList.toggle("info-open", open);
   };
-  title.addEventListener("click", toggle);
+  title.addEventListener("click", () => setOpen(!openUnits.has(service.unit)));
+  if (openUnits.has(service.unit)) setOpen(true);
   const description = document.createElement("small");
   description.textContent = service.summary || service.description;
   name.append(title, description);
@@ -309,7 +316,7 @@ function serviceRows(service) {
   const active = document.createElement("td");
   const failed = service.active === "failed";
   const stateClass = service.active === "active" ? "good" : failed ? "bad" : "neutral";
-  active.innerHTML = `<span class="badge ${stateClass}">${escapeHtml(failed ? t("st_failed_unit") : service.active)}</span>`;
+  active.innerHTML = `<span class="badge ${stateClass}">${escapeHtml(unitState(service.active))}</span>`;
   if (failed) row.classList.add("failed");
   const actionsCell = document.createElement("td");
   const actions = document.createElement("div");
@@ -331,7 +338,7 @@ function serviceRows(service) {
 }
 
 async function upgradePackage(service) {
-  if (!window.confirm(t("confirm_pkg_upgrade", service.package, service.newVersion))) return;
+  if (!await askConfirm(t("confirm_pkg_upgrade", service.package, service.newVersion), service.summary, t("act_update"))) return;
   await startJob("/api/package-upgrade", { package: service.package });
 }
 
@@ -349,7 +356,7 @@ async function removePackage(service) {
     } else {
       body.innerHTML = `<p>${escapeHtml(t("rm_list", preview.remove.length))}</p>${list(preview.remove, "")}
         <p class="muted">${escapeHtml(t("rm_note"))}</p>`;
-      setConfirmEnabled(true);
+      if (body.isConnected) setConfirmEnabled(true);   // not when another question is open by now
     }
   } catch (error) {
     body.innerHTML = `<p class="error">${escapeHtml(error.message)}</p>`;
@@ -358,18 +365,17 @@ async function removePackage(service) {
 }
 
 async function loadServices() {
-  state.services = null;
   state.servicesError = "";
-  renderServices();
   try {
     state.services = await request("/api/services");
   } catch (error) {
+    if (error.status === 401) return;
     state.servicesError = error.message;
   }
   renderServices();
 }
 
 async function runServiceAction(action, unit) {
-  if (!window.confirm(t("confirm_service", t(`act_${action}`), unit))) return;
+  if (action !== "start" && !await askConfirm(t("confirm_service", t(`act_${action}`), unit), "", t(`act_${action}`))) return;
   await startJob("/api/service", { action, unit });
 }
