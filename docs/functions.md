@@ -39,7 +39,7 @@ What every button runs on the server, what stays afterwards, and its limits. Eve
 | Delete | `docker rm -f` | the image and the volumes stay | yes |
 | Ports | `ss -ltnp`, and a short request to see which ones are web pages | TCP only | yes |
 
-## Recommended programs
+## Programs
 
 | Program | Installed as | Data | Page | After installing |
 |---|---|---|---|---|
@@ -64,7 +64,7 @@ What every button runs on the server, what stays afterwards, and its limits. Eve
 ## Known limits
 
 - Docker installed as a snap cannot read `/srv/gabo-apps`, so the Docker programs need Docker from Ubuntu's or Docker's packages.
-- Backups leave out `/srv/media`, containers not installed from *Recommended programs*, and Tailscale's sign-in. They are not
+- Backups leave out `/srv/media`, containers not installed from *Programs*, and Tailscale's sign-in. They are not
   encrypted. The disk or NAS must be mounted on the server; the panel does not mount it. Only restore from a disk you
   trust: a program's `compose.yaml` comes back with it and is started as root.
 - The settings (`settings.tar.gz`: the panel's, Samba's and Fail2ban's files and `/etc/fstab`) are restored by hand:

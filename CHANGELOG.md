@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- **New menu with four items**: Overview, Programs, System and Settings; on phones it is at the bottom of the screen. The
+  old addresses (`#services`…) still work. The overview starts with whether everything is fine, or with what is not (an
+  almost full disk too), then links to your running programs, and shows backups and updates in one line each.
+
 ## 0.18.0 – 2026-12-26
 
 - **New: backups.** Every night, the data of the Docker programs, the shared folder and the settings are copied to another

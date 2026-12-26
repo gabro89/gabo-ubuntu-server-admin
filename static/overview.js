@@ -78,6 +78,7 @@ async function loadSystem() {
     systemLoading = false;
   }
   renderSystem();
+  renderTabs();   // a disk may have filled up
 }
 
 /* the numbers refresh while the page is visible; a hidden tab does not ask the server */
@@ -370,6 +371,7 @@ function renderApp() {
   if (newer && update.repo) changes.href = `https://github.com/${update.repo}/blob/main/CHANGELOG.md`;
   const badge = $("#update-badge");
   badge.classList.toggle("hidden", !newer);
+  renderSummary();
   if (newer) badge.textContent = `⬆ ${t("upd_badge", `v${update.latest}`)}`;
 }
 

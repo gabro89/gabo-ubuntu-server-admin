@@ -35,7 +35,6 @@ const state = {
   timersError: "",
   apps: null,            // /api/apps answer: {id: {installed, running, …}}
   appsError: "",
-  appsLoading: false,
   autoUpdates: null,     // /api/auto-updates answer
   autoUpdatesError: "",
   power: null,           // /api/power answer: network cards and the wake alarm
@@ -106,6 +105,7 @@ function showLogin() {
   }
   $("#dashboard").classList.add("hidden");
   $("#logout").classList.add("hidden");
+  $("#login-lang").classList.remove("hidden");
   $("#update-badge").classList.add("hidden");
   $("#login-view").classList.remove("hidden");
 }
@@ -114,6 +114,7 @@ function showDashboard() {
   $("#login-view").classList.add("hidden");
   $("#dashboard").classList.remove("hidden");
   $("#logout").classList.remove("hidden");
+  $("#login-lang").classList.add("hidden");   // signed in, it is among the settings
 }
 
 let noticeTimer = 0;

@@ -29,6 +29,7 @@ function externalUrl({ kind, name }) {
 }
 
 function renderApps() {
+  renderProgramLinks();
   const target = $("#app-list");
   if (state.appsError) {
     target.innerHTML = `<p class="error">${escapeHtml(state.appsError)}</p>`;
@@ -38,11 +39,20 @@ function renderApps() {
     target.innerHTML = `<p class="muted">${escapeHtml(t("apps_loading"))}</p>`;
     return;
   }
-  const grid = document.createElement("div");
-  grid.className = "app-grid";
-  grid.append(...APP_CATEGORIES.flatMap((category) => APP_CATALOG.filter((app) => app.category === category)).map(appCard));
+  const apps = APP_CATEGORIES.flatMap((category) => APP_CATALOG.filter((app) => app.category === category));
+  const installed = (app) => Boolean((state.apps[app.id] || {}).installed);
+  const parts = [["apps_installed", apps.filter(installed)], ["apps_available", apps.filter((app) => !installed(app))]]
+    .filter(([, list]) => list.length).flatMap(([title, list]) => {
+      const heading = document.createElement("h3");
+      heading.className = "subheading";
+      heading.textContent = t(title);
+      const grid = document.createElement("div");
+      grid.className = "app-grid";
+      grid.append(...list.map(appCard));
+      return [heading, grid];
+    });
   const docker = state.apps.docker || {};
-  target.replaceChildren(...(docker.installed && !docker.running ? [dockerStopped()] : []), grid);
+  target.replaceChildren(...(docker.installed && !docker.running ? [dockerStopped()] : []), ...parts);
 }
 
 function appFacts(app, status) {
@@ -74,7 +84,7 @@ function appCard(app) {
   const facts = appFacts(app, status);
   card.innerHTML = `<div class="app-head"><span class="app-icon" aria-hidden="true">${app.icon}</span>
       <div><h4>${escapeHtml(text.name)}</h4>
-        <small>${escapeHtml(t(`cat_${app.category}`))} · ${escapeHtml(t(app.kind === "docker" ? "app_kind_docker" : "app_kind_apt"))}</small></div>${stateBadge}</div>
+        <small>${escapeHtml(t(`cat_${app.category}`))}${status.external ? "" : ` · ${escapeHtml(t(app.kind === "docker" ? "app_kind_docker" : "app_kind_apt"))}`}</small></div>${stateBadge}</div>
     <p class="app-summary">${escapeHtml(text.summary)}</p>
     <p class="app-details">${escapeHtml(text.details)}</p>
     ${status.external ? `<p class="app-note">ℹ ${escapeHtml(t("app_external"))}</p>` : ""}
@@ -257,13 +267,11 @@ async function tailscaleHttps(enable) {
 }
 
 async function loadApps() {
-  state.appsLoading = true;
   state.appsError = "";
   try {
     state.apps = await request("/api/apps");
   } catch (error) {
     if (error.status !== 401) state.appsError = error.message;
   }
-  state.appsLoading = false;
   renderApps();
 }

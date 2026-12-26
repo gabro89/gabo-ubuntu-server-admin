@@ -5,6 +5,7 @@
      lang=hu|en        language                       sys=open        system services group open
      au=on|off|failed  automatic security updates     pw=off|temp|on  Wake-on-LAN of the wired card
      ts=login|off|on   Tailscale: sign-in needed, connected (HTTPS off or on)
+     ok=1              nothing has failed
      bk=on|off|none|failed  backups: on, not set up, no other disk, the last one failed
      after 1.5 s:  q=<text> search services · chip=<n> click a filter chip · open=<unit> open its details ·
                    rm=1 uninstall dialog · sysshow=1 show system services · install=<name> install a program ·
@@ -120,6 +121,12 @@
         supported: false, enabled: false, persistent: false },
     ],
   };
+  if (new URLSearchParams(location.search).get("ok")) {   // a server without problems
+    for (const service of MOCK_SERVICES) if (service.active === "failed") service.active = "active";
+    for (const timer of MOCK_TIMERS) if (timer.result !== "success") Object.assign(timer, { result: "success", serviceState: "inactive", exitStatus: "0" });
+    MOCK_CONTAINERS.containers = MOCK_CONTAINERS.containers.filter((item) => !item.exitCode && item.health !== "unhealthy");
+    for (const disk of MOCK_SYSTEM.disks) disk.percent = Math.min(disk.percent, 72);
+  }
   const BK_MODE = new URLSearchParams(location.search).get("bk") || "on";
   const BK_ITEMS = [{ id: "jellyfin", size: 310 * MB }, { id: "settings", size: 4096 }, { id: "share", size: 42 * GB }, { id: "uptime-kuma", size: 18 * MB }];
   const MOCK_BACKUP = {
@@ -143,7 +150,7 @@
       : path.startsWith("/api/apps") ? {
           jellyfin: { installed: true, running: true, managed: true, folder: "/srv/gabo-apps/jellyfin", binds: ["*"], rebind: true },
           syncthing: { installed: false, running: false, folder: "/srv/gabo-apps/syncthing" },
-          "uptime-kuma": { installed: true, running: false, managed: true, folder: "/srv/gabo-apps/uptime-kuma", binds: ["192.168.1.20", "100.101.102.103"], rebind: false },
+          "uptime-kuma": { installed: true, running: Boolean(new URLSearchParams(location.search).get("ok")), managed: true, folder: "/srv/gabo-apps/uptime-kuma", binds: ["192.168.1.20", "100.101.102.103"], rebind: false },
           vaultwarden: { installed: true, running: false, external: { kind: "service", name: "vaultwarden.service" } },
           adguardhome: { installed: false, running: false },
           samba: { installed: true, running: true, service: "smbd.service", share: "\\\\homeserver\\share", user: "alex" },

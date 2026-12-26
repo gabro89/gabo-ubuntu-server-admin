@@ -2,37 +2,81 @@
 /* Starts the page: the menu, background jobs, loading the data and the event handlers. Loaded last. */
 
 /* ------------------------------------------------------------------ menu (views) */
-/* the hash names must not be element ids, or the browser scrolls past the menu to that element */
-const VIEWS = ["overview", "services", "timers", "containers", "ports", "apps"];
+/* the menu's groups and their pages; the first page opens with the group. The page names must not be element ids, or the
+   browser scrolls past the menu to that element */
+const GROUPS = {
+  overview: ["overview"],
+  programs: ["apps", "containers"],
+  system: ["services", "timers", "ports", "updates"],
+  settings: ["settings"],
+};
+const VIEWS = Object.values(GROUPS).flat();
+const CARDS = { "auto-updates": "updates", "backup-card": "settings", "app-card": "settings" };   // links to one card of a page
 
 const dockerMissing = () => !state.containersError && state.containers && !state.containers.available;
 
 function currentView() {
   const name = window.location.hash.replace("#", "");
-  if (name === "containers" && dockerMissing()) return "overview";
-  return VIEWS.includes(name) ? name : "overview";   // "#server" of older versions lands here too
+  if (name === "containers" && dockerMissing()) return "apps";
+  return CARDS[name] || (VIEWS.includes(name) ? name : "overview");   // "#server" of older versions lands here too
 }
 
 const failedServices = () => (state.services || []).filter((service) => service.active === "failed");
 const failedTimers = () => (state.timers || []).filter(timerFailed);
 const failedContainers = () => ((state.containers && state.containers.containers) || []).filter(containerFailed);
 
-/* red counts on the tabs, the Containers tab only with Docker, and the warning on the overview */
+/* red counts on the menu, the Containers page only with Docker, and the warnings on the overview */
 function renderTabs() {
   const counts = { services: failedServices().length, timers: failedTimers().length, containers: failedContainers().length };
-  let changed = false;
-  for (const tab of document.querySelectorAll(".tab")) {
-    const count = counts[tab.dataset.view] || 0;
+  for (const tab of document.querySelectorAll(".tab, .subtab")) {
+    const views = tab.dataset.view ? [tab.dataset.view] : GROUPS[tab.dataset.group];
+    const count = views.reduce((sum, view) => sum + (counts[view] || 0), 0);
     const badge = tab.querySelector(".tab-count");
-    changed = changed || badge.textContent !== (count ? String(count) : "");
     badge.classList.toggle("hidden", !count);
     badge.textContent = count ? String(count) : "";
     badge.title = count ? t("tab_failed", count) : "";
   }
-  $('.tab[data-view="containers"]').classList.toggle("hidden", Boolean(dockerMissing()));
-  if (window.location.hash === "#containers" && dockerMissing()) showView();
-  else if (changed) centerTab();   // the counts make the tabs wider
+  if (state.status) showView();   // whether there is Docker may be known only now
   renderOverviewAlert(counts);
+  renderSummary();
+}
+
+/* one line each on the overview, linked to their cards */
+function renderSummary() {
+  const backup = state.backup;
+  const backupProblem = backupIssue();
+  const updatesProblem = autoUpdatesIssue();
+  const newer = Boolean(state.update && state.update.newer);
+  const rows = [
+    backup && ["backup-card", "bk_title", backupProblem || !backup.enabled ? "warn" : "good",
+      backupProblem ? t(`bk_issue_${backupProblem}`) : t(backup.enabled ? "bk_on" : "sum_backup_off")],
+    state.autoUpdates && state.autoUpdates.available && ["auto-updates", "pkg_title", updatesProblem ? "warn" : "good",
+      t(`au_title_${updatesProblem || "on"}`)],
+    state.status && ["app-card", "app_title", newer ? "warn" : "neutral", $("#app-status").textContent],
+  ].filter(Boolean);
+  $("#summary").innerHTML = rows.map(([target, title, level, text]) => `<a class="summary-row" href="#${target}">
+    <span class="dot ${level}" aria-hidden="true"></span><span><strong>${escapeHtml(t(title))}</strong>
+    <small>${escapeHtml(text)}</small></span><span class="summary-arrow" aria-hidden="true">›</span></a>`).join("");
+}
+
+const fullDisks = () => ((state.system && state.system.disks) || []).filter((disk) => disk.percent >= 90);
+
+/* "everything is fine" is said only when every answer came and none was an error */
+function everythingKnown() {
+  return Boolean(state.status && !state.status.rebootRequired && state.system && state.services && state.timers && state.containers
+    && state.autoUpdates && state.backup && !(state.systemError || state.servicesError || state.timersError || state.containersError));
+}
+
+/* the running programs that have a web page, one click away */
+function renderProgramLinks() {
+  const links = APP_CATALOG.map((app) => [app, appUrl(app, state.apps && state.apps[app.id])]).filter(([, url]) => url);
+  $("#programs-card").classList.toggle("hidden", !links.length);
+  $("#program-links").replaceChildren(...links.map(([app, url]) => {
+    const link = openLink(url, "");
+    link.className = "program-link";
+    link.innerHTML = `<span class="app-icon" aria-hidden="true">${app.icon}</span><strong>${escapeHtml(appText(app).name)}</strong>`;
+    return link;
+  }));
 }
 
 function renderOverviewAlert(counts) {
@@ -40,19 +84,25 @@ function renderOverviewAlert(counts) {
   const issue = autoUpdatesIssue();
   const backup = backupIssue();
   const lines = [
+    ...fullDisks().map((disk) => ["", t("ov_disk_full", disk.mount, Math.round(disk.percent))]),
     ["services", counts.services && t("ov_failed_services", counts.services)],
     ["timers", counts.timers && t("ov_failed_timers", counts.timers)],
     ["containers", counts.containers && t("ov_failed_containers", counts.containers)],
-    ["auto-updates", issue && t(`au_issue_${issue}`)],   // not a view: the overview opens and scrolls to the card
+    ["auto-updates", issue && t(`au_issue_${issue}`)],
     ["backup-card", backup && t("bk_alert", t(`bk_issue_${backup}`))],
   ].filter(([, text]) => text);
   alert.classList.toggle("hidden", !lines.length);
+  const ok = $("#overview-ok");
+  ok.classList.toggle("hidden", lines.length > 0 || !everythingKnown());
+  if (!ok.textContent || ok.dataset.lang !== LANG) ok.textContent = `✓ ${t("ov_all_good")}`;
+  ok.dataset.lang = LANG;
   const shown = JSON.stringify([LANG, lines]);
   if (alert.dataset.shown === shown) return;   // unchanged: do not read it out again or take the focus from its links
   alert.dataset.shown = shown;
   alert.replaceChildren(...lines.map(([target, text]) => {
     const line = document.createElement("span");
     line.textContent = `⚠ ${text} `;
+    if (!target) return line;   // the disks are on this page
     const link = document.createElement("a");
     link.href = `#${target}`;
     link.textContent = t("ov_show");
@@ -61,23 +111,21 @@ function renderOverviewAlert(counts) {
   }));
 }
 
-/* on a phone the menu scrolls sideways: keeps the open tab in sight */
-function centerTab() {
-  const tab = $(".tab.active");
-  tab.parentElement.scrollLeft = tab.offsetLeft - (tab.parentElement.clientWidth - tab.offsetWidth) / 2;
+function markCurrent(link, active) {
+  link.classList.toggle("active", active);
+  if (active) link.setAttribute("aria-current", "page");
+  else link.removeAttribute("aria-current");
 }
 
 function showView() {
   const view = currentView();
+  const group = Object.keys(GROUPS).find((name) => GROUPS[name].includes(view));
   for (const name of VIEWS) $(`#view-${name}`).classList.toggle("hidden", name !== view);
-  for (const tab of document.querySelectorAll(".tab")) {
-    const active = tab.dataset.view === view;
-    tab.classList.toggle("active", active);
-    if (active) tab.setAttribute("aria-current", "page");
-    else tab.removeAttribute("aria-current");
+  for (const tab of document.querySelectorAll(".tab")) markCurrent(tab, tab.dataset.group === group);
+  for (const tab of document.querySelectorAll(".subtab")) markCurrent(tab, tab.dataset.view === view);
+  for (const menu of document.querySelectorAll(".subtabs")) {   // without Docker, Programs is a single page
+    menu.classList.toggle("hidden", menu.dataset.group !== group || (group === "programs" && Boolean(dockerMissing())));
   }
-  centerTab();
-  if (view === "apps" && state.status && !state.apps && !state.appsLoading) loadApps();
 }
 
 /* ------------------------------------------------------------------ background jobs */
@@ -123,7 +171,7 @@ async function loadStatus() {
   renderApp();
   startSystemPoll();
   showView();
-  await Promise.all([loadSystem(), loadServices(), loadTimers(), loadContainers(), loadPorts(), loadAutoUpdates(), loadPower(), loadBackup(), loadJob(), checkAppUpdate(false)]);
+  await Promise.all([loadSystem(), loadServices(), loadTimers(), loadContainers(), loadPorts(), loadAutoUpdates(), loadPower(), loadBackup(), loadApps(), loadJob(), checkAppUpdate(false)]);
 }
 
 function pollJob() {
@@ -216,7 +264,7 @@ async function jobFinished(job) {
   if (packagesChanged || ["service", "container", "app-rebind"].includes(action)) loads.push(loadPorts(), loadContainers());
   if (packagesChanged || ["service", "timer"].includes(action)) loads.push(loadTimers());
   if (packagesChanged) loads.push(refreshStatus());   // "restart recommended"
-  if (action.startsWith("app-") || (state.apps && (packagesChanged || ["service", "container"].includes(action)))) loads.push(loadApps());
+  if (action.startsWith("app-") || packagesChanged || ["service", "container"].includes(action)) loads.push(loadApps());
   if (action === "auto-updates" || action === "upgrade") loads.push(loadAutoUpdates());
   if (action === "wol") loads.push(loadPower());
   if (action.startsWith("backup-")) loads.push(loadBackup(), loadTimers());
@@ -273,7 +321,9 @@ $("#job-close").addEventListener("click", () => {
 $("#shutdown").addEventListener("click", shutdownServer);
 window.addEventListener("hashchange", () => {
   showView();
-  if (VIEWS.includes(window.location.hash.slice(1))) window.scrollTo(0, 0);   // the menu can be used from anywhere on the page
+  const name = window.location.hash.slice(1);
+  if (VIEWS.includes(name)) window.scrollTo(0, 0);   // the menu can be used from anywhere on the page
+  else if (CARDS[name]) $(`#${name}`).scrollIntoView();   // the browser could not: the page was still hidden
 });
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden && state.systemPoll) loadSystem();   // fresh numbers when the tab comes back
@@ -303,11 +353,7 @@ $("#upgrade").addEventListener("click", async () => {
 });
 $("#check-app").addEventListener("click", () => checkAppUpdate(true));
 $("#update-app").addEventListener("click", selfUpdate);
-$("#update-badge").addEventListener("click", () => {
-  window.location.hash = "#overview";
-  showView();
-  $("#app-card").scrollIntoView({ behavior: "smooth", block: "center" });
-});
+$("#update-badge").addEventListener("click", () => { window.location.hash = "#app-card"; });
 
 setLang(LANG, false);
 loadStatus().catch((error) => {

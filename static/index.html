@@ -16,7 +16,7 @@
       </div>
       <div class="topbar-actions">
         <button id="update-badge" class="badge-button hidden" type="button"></button>
-        <div class="lang-switch" role="group" data-i18n-title="language">
+        <div id="login-lang" class="lang-switch" role="group" data-i18n-title="language">
           <button type="button" data-lang="hu">HU</button>
           <button type="button" data-lang="en">EN</button>
         </div>
@@ -37,12 +37,20 @@
 
     <div id="dashboard" class="hidden">
       <nav class="tabs" data-i18n-title="nav_label">
-        <a class="tab active" href="#overview" data-view="overview"><span data-i18n="nav_overview">Overview</span><span class="tab-count hidden"></span></a>
-        <a class="tab" href="#services" data-view="services"><span data-i18n="nav_services">Services</span><span class="tab-count hidden"></span></a>
-        <a class="tab" href="#timers" data-view="timers"><span data-i18n="nav_timers">Timers</span><span class="tab-count hidden"></span></a>
-        <a class="tab" href="#containers" data-view="containers"><span data-i18n="nav_containers">Containers</span><span class="tab-count hidden"></span></a>
-        <a class="tab" href="#ports" data-view="ports"><span data-i18n="nav_ports">Ports</span><span class="tab-count hidden"></span></a>
-        <a class="tab" href="#apps" data-view="apps"><span data-i18n="nav_apps">Recommended programs</span><span class="tab-count hidden"></span></a>
+        <a class="tab" href="#overview" data-group="overview"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5M5.5 9.5V20h13V9.5M10 20v-6h4v6"/></svg><span data-i18n="nav_overview">Overview</span><span class="tab-count hidden"></span></a>
+        <a class="tab" href="#apps" data-group="programs"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></svg><span data-i18n="nav_programs">Programs</span><span class="tab-count hidden"></span></a>
+        <a class="tab" href="#services" data-group="system"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4" width="17" height="6.5" rx="2"/><rect x="3.5" y="13.5" width="17" height="6.5" rx="2"/><path d="M7.5 7.25h.01M7.5 16.75h.01"/></svg><span data-i18n="nav_system">System</span><span class="tab-count hidden"></span></a>
+        <a class="tab" href="#settings" data-group="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M18 7h2M4 17h2M11 17h9"/><circle cx="15.5" cy="7" r="2.5"/><circle cx="8.5" cy="17" r="2.5"/></svg><span data-i18n="nav_settings">Settings</span><span class="tab-count hidden"></span></a>
+      </nav>
+      <nav class="subtabs hidden" data-group="programs" data-i18n-title="nav_programs">
+        <a class="subtab" href="#apps" data-view="apps"><span data-i18n="nav_apps">Programs</span><span class="tab-count hidden"></span></a>
+        <a class="subtab" href="#containers" data-view="containers"><span data-i18n="nav_containers">Containers</span><span class="tab-count hidden"></span></a>
+      </nav>
+      <nav class="subtabs hidden" data-group="system" data-i18n-title="nav_system">
+        <a class="subtab" href="#services" data-view="services"><span data-i18n="nav_services">Services</span><span class="tab-count hidden"></span></a>
+        <a class="subtab" href="#timers" data-view="timers"><span data-i18n="nav_timers">Timers</span><span class="tab-count hidden"></span></a>
+        <a class="subtab" href="#ports" data-view="ports"><span data-i18n="nav_ports">Ports</span><span class="tab-count hidden"></span></a>
+        <a class="subtab" href="#updates" data-view="updates"><span data-i18n="nav_updates">Ubuntu updates</span><span class="tab-count hidden"></span></a>
       </nav>
 
       <div id="view-overview">
@@ -59,6 +67,13 @@
 
       <div id="overview-alert" class="alert hidden" role="status"></div>
 
+      <div id="overview-ok" class="all-good hidden" role="status"></div>
+
+      <section class="card hidden" id="programs-card">
+        <h2 data-i18n="ov_programs">Your programs</h2>
+        <div id="program-links" class="program-links"></div>
+      </section>
+
       <section class="card" id="system-card">
         <div class="section-heading">
           <div>
@@ -70,31 +85,25 @@
         <div id="sys-disks" class="disks"></div>
       </section>
 
-      <section class="grid">
-        <article class="card">
-          <h2 data-i18n="pkg_title">System updates</h2>
-          <p id="package-status" class="muted" data-i18n="pkg_hint">Check Ubuntu repositories for available updates.</p>
-          <div class="actions">
-            <button id="check-updates" class="button secondary" type="button" data-i18n="pkg_check">Check for updates</button>
-            <button id="upgrade" class="button primary" type="button" disabled data-i18n="pkg_install">Install updates</button>
-          </div>
-          <div id="auto-updates" class="auto-updates hidden" aria-live="polite"></div>
-        </article>
-        <article class="card" id="app-card">
-          <h2 data-i18n="app_title">Application update</h2>
-          <p id="app-status" class="muted"></p>
-          <div id="app-manual" class="hidden">
-            <p class="muted" data-i18n="app_noself">Updating from the UI is not enabled. On the server run:</p>
-            <pre class="cmd">sudo gabo-server-admin update</pre>
-          </div>
-          <div class="actions">
-            <button id="check-app" class="button secondary" type="button" data-i18n="app_check">Check for updates</button>
-            <button id="update-app" class="button primary" type="button" disabled data-i18n="app_update">Update now</button>
-            <a id="app-changes" class="link hidden" target="_blank" rel="noopener" data-i18n="app_changes">What's new</a>
-          </div>
-        </article>
+      <section class="card" id="summary-card">
+        <h2 data-i18n="sum_title">Backups and updates</h2>
+        <div id="summary"></div>
       </section>
+      </div>
 
+      <div id="view-updates" class="hidden">
+      <section class="card">
+        <h2 data-i18n="pkg_title">System updates</h2>
+        <p id="package-status" class="muted" data-i18n="pkg_hint">Check Ubuntu repositories for available updates.</p>
+        <div class="actions">
+          <button id="check-updates" class="button secondary" type="button" data-i18n="pkg_check">Check for updates</button>
+          <button id="upgrade" class="button primary" type="button" disabled data-i18n="pkg_install">Install updates</button>
+        </div>
+        <div id="auto-updates" class="auto-updates hidden" aria-live="polite"></div>
+      </section>
+      </div>
+
+      <div id="view-settings" class="hidden">
       <section class="card" id="backup-card">
         <div class="section-heading">
           <div>
@@ -106,6 +115,20 @@
         <div id="backup-info"><p class="muted" data-i18n="pw_loading">Loading…</p></div>
       </section>
 
+      <section class="card" id="app-card">
+        <h2 data-i18n="app_title">Application update</h2>
+        <p id="app-status" class="muted"></p>
+        <div id="app-manual" class="hidden">
+          <p class="muted" data-i18n="app_noself">Updating from the UI is not enabled. On the server run:</p>
+          <pre class="cmd">sudo gabo-server-admin update</pre>
+        </div>
+        <div class="actions">
+          <button id="check-app" class="button secondary" type="button" data-i18n="app_check">Check for updates</button>
+          <button id="update-app" class="button primary" type="button" disabled data-i18n="app_update">Update now</button>
+          <a id="app-changes" class="link hidden" target="_blank" rel="noopener" data-i18n="app_changes">What's new</a>
+        </div>
+      </section>
+
       <section class="card" id="power-card">
         <div class="section-heading">
           <div>
@@ -115,6 +138,14 @@
           <button id="refresh-power" class="button secondary" type="button" data-i18n="refresh">Refresh</button>
         </div>
         <div id="power-info"><p class="muted" data-i18n="pw_loading">Loading…</p></div>
+      </section>
+
+      <section class="card" id="language-card">
+        <h2 data-i18n="language">Language</h2>
+        <div class="lang-switch" role="group" data-i18n-title="language">
+          <button type="button" data-lang="hu">Magyar</button>
+          <button type="button" data-lang="en">English</button>
+        </div>
       </section>
       </div>
 

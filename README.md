@@ -5,13 +5,13 @@ starts, stops and enables them, checks and installs Ubuntu package updates, upda
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/overview-dark.png">
-  <img src="docs/overview-light.png" alt="The overview page: warnings about failed services, then CPU, memory, swap, uptime, temperature and disk usage">
+  <img src="docs/overview-light.png" alt="The overview page: everything is fine, links to the installed programs, then CPU, memory, swap, uptime, temperature and disk usage">
 </picture>
 
 The backend uses only Python's standard library, the UI is plain JavaScript, HTML and CSS: no pip, no npm,
 no database. It needs Python 3.8 or newer and systemd.
 
-The interface is available in **English and Hungarian**: switch it with the **HU / EN** buttons in the top right.
+The interface is available in **English and Hungarian**: switch it on the sign-in page or under **Settings**.
 
 ## Install
 
@@ -55,7 +55,7 @@ sudo GSA_PASSWORD='your password' bash install.sh --yes --lang en --port 28100
 
 ### HTTPS through Tailscale
 
-With [Tailscale](https://tailscale.com) installed and signed in (*Recommended programs*), **HTTPS for this panel** on the
+With [Tailscale](https://tailscale.com) installed and signed in (*Programs*), **HTTPS for this panel** on the
 Tailscale card makes the panel reachable at `https://<server>.<your-tailnet>.ts.net`, with a real certificate that
 Tailscale renews by itself. It runs `tailscale serve` (port 443 of the server's Tailscale address, passed on to the
 panel), so only devices in your Tailscale network reach it, and the home network address keeps working over http.
@@ -126,10 +126,11 @@ Commands that need root ask for sudo by themselves. Settings are stored in `/etc
 
 [docs/functions.md](docs/functions.md) lists every button: what it runs on the server, and what can go wrong.
 
-- The page has tabs: **Overview** (server, warnings, system status, updates), **Services**, **Timers**,
-  **Containers** (only with Docker), **Ports** and **Recommended programs**. A red number on a tab counts what
+- The menu has four items, on phones at the bottom of the screen: **Overview** (warnings, system status, backup and updates at
+  a glance), **Programs** (installed and recommended programs, Docker containers), **System** (services, timers, ports,
+  Ubuntu updates) and **Settings** (backups, this app's update, switching on remotely, language). A red number counts what
   failed there, and the overview lists those failures with a link.
-- **Recommended programs** page: Jellyfin, Samba share, Syncthing, Tailscale, AdGuard Home, Uptime Kuma,
+- **Programs** page: Jellyfin, Samba share, Syncthing, Tailscale, AdGuard Home, Uptime Kuma,
   Vaultwarden and Fail2ban, installed with one click (Ubuntu packages or Docker containers with their data in
   `/srv/gabo-apps`), with their web page, status and an uninstall button that keeps the data. The Docker programs
   listen only on the home network address, the Tailscale address and 127.0.0.1 (Docker opens published ports past
