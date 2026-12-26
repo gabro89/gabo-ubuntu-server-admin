@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+## 1.0.0 – 2026-12-26
+
 - **New languages: German, Spanish, French and Italian**, beside English and Hungarian. Choose on the sign-in page or under
   Settings → Appearance; `install.sh --lang de` sets the default.
 - **Light or dark theme** can be chosen under Settings → Appearance. By default it still follows the device.
