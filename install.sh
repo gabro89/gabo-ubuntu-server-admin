@@ -530,6 +530,7 @@ EOF
 start_service() {
   systemctl daemon-reload
   systemctl enable "$SERVICE" >/dev/null 2>&1
+  systemctl reset-failed "$SERVICE" 2>/dev/null || true   # several setups in a row must not hit the start limit
   systemctl restart "$SERVICE"
   if [ -f "$UPD_PATH" ]; then systemctl enable --now gabo-server-admin-update.path >/dev/null 2>&1 || true; fi
   if [ -f "$AUTO_TIMER" ]; then systemctl enable --now gabo-server-admin-autoupdate.timer >/dev/null 2>&1 || true; fi
@@ -571,6 +572,7 @@ if [ "$MODE" = password ]; then
   NEW_HASH="$CUR_HASH"; CUR_HASH=""   # always ask for a new one
   ask_password
   write_env
+  systemctl reset-failed "$SERVICE" 2>/dev/null || true   # several setups in a row must not hit the start limit
   systemctl restart "$SERVICE"
   ok "Jelszó módosítva." "Password changed."
   exit 0
