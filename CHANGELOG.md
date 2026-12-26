@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- **New: backups.** Every night, the data of the Docker programs, the shared folder and the settings are copied to another
+  disk or a NAS mounted on the server. The overview shows the last one and warns when it failed or the disk is missing.
+  A program or the shared folder can be restored from the page; the present data is kept beside it.
 - **Security: the sign-in cookie alone no longer opens the panel.** Browsers send a cookie to every port of a server,
   so another program on it could have read the panel's cookie and used it. Every request now also needs a token that
   only the panel's own page has. After this update you have to sign in once more.

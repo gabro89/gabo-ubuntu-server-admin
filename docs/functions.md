@@ -15,6 +15,8 @@ What every button runs on the server, what stays afterwards, and its limits. Eve
 | Automatic security updates | sets `/etc/apt/apt.conf.d/20auto-upgrades` and the `apt-daily` timers | installs `unattended-upgrades` if missing; does not cover Docker programs | yes |
 | Application update | installs the newest signed release of this panel | a failed update goes back to the previous version | yes |
 | Wake-on-LAN | `ethtool … wol g`, and a small service that repeats it at boot | one network card; the BIOS must allow it too | partly |
+| Backups: Set up, Back up now | a systemd timer at 02:30 writes `settings`, each Docker program's folder and `/srv/share` as `.tar.gz` files to `<disk>/gabo-backup/<server>/<time>/` | full copies; each program pauses while it is copied; the oldest are deleted; warns when it failed, the disk is missing or there was none for 3 days | yes |
+| Backups: Restore | unpacks one program (and starts it) or the shared folder | the present data is moved to `….before-restore-<time>`; delete that by hand; a damaged archive is refused before anything changes | yes |
 | Restart, Shut down | `systemctl reboot` / `poweroff`, with a wake time first `rtcwake` | the wake alarm depends on the motherboard | no |
 
 ## Services and timers
@@ -61,5 +63,10 @@ What every button runs on the server, what stays afterwards, and its limits. Eve
 ## Known limits
 
 - Docker installed as a snap cannot read `/srv/gabo-apps`, so the Docker programs need Docker from Ubuntu's or Docker's packages.
-- Backups are not part of the panel: copy `/srv/gabo-apps`, `/srv/share` and `/etc/gabo-server-admin.env` yourself.
+- Backups leave out `/srv/media`, containers not installed from *Recommended programs*, and Tailscale's sign-in. They are not
+  encrypted. The disk or NAS must be mounted on the server; the panel does not mount it. Only restore from a disk you
+  trust: a program's `compose.yaml` comes back with it and is started as root.
+- The settings (`settings.tar.gz`: the panel's, Samba's and Fail2ban's files and `/etc/fstab`) are restored by hand:
+  `sudo tar -xzf settings.tar.gz -C /tmp/settings`, then copy back what you need.
+- To move to a new server: install the panel, mount the same disk, set up backups there, then restore each program.
 - If the power fails during an application update, run `sudo gabo-server-admin update --force` on the server.

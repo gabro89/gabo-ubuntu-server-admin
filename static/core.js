@@ -40,6 +40,8 @@ const state = {
   autoUpdatesError: "",
   power: null,           // /api/power answer: network cards and the wake alarm
   powerError: "",
+  backup: null,          // /api/backup answer
+  backupError: "",
 };
 const SYSTEM_REFRESH_MS = 10000;
 
@@ -141,6 +143,7 @@ function renderAll() {
   renderPackages();
   renderAutoUpdates();
   renderPower();
+  renderBackup();
   renderApp();
   renderJob();
 }

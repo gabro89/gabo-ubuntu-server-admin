@@ -32,6 +32,7 @@ HELPER = os.environ.get("GSA_HELPER_PATH", "/usr/local/libexec/gabo-server-admin
 CONTAINER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,254}$")
 PACKAGE_RE = re.compile(r"^[a-z0-9][a-z0-9+.-]{0,127}$")
 APP_ID_RE = re.compile(r"^[a-z0-9-]{1,40}$")
+BACKUP_PART_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.-]{0,63}$")
 IFACE_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,15}$")
 WAKE_MIN_SECONDS = 2 * 60
 WAKE_MAX_SECONDS = 366 * 86400
@@ -56,7 +57,7 @@ MAX_BODY = 16 * 1024
 MAX_CONNECTIONS = 40   # at once from one address; a browser opens about 6
 UPDATE_EVERY = 24 * 60 * 60
 # the page's scripts, in the order index.html loads them (app.js last: it starts the page)
-SCRIPTS = ("i18n", "catalog", "core", "services", "timers", "overview", "ports", "containers", "apps", "logs", "app")
+SCRIPTS = ("i18n", "catalog", "core", "services", "timers", "overview", "ports", "containers", "apps", "backup", "logs", "app")
 STATIC_FILES = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
@@ -614,6 +615,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.send_json(200, json.loads(helper_call("auto-updates", timeout=90)))
             except (RuntimeError, OSError, subprocess.TimeoutExpired, json.JSONDecodeError) as exc:
                 raise ApiError(502, "helper_failed", str(exc))
+        if path == "/api/backup":
+            try:
+                return self.send_json(200, json.loads(helper_call("backup", timeout=90)))
+            except (RuntimeError, OSError, subprocess.TimeoutExpired, json.JSONDecodeError) as exc:
+                raise ApiError(502, "helper_failed", str(exc))
         if path == "/api/auto-updates-log":
             try:
                 return self.send_json(200, {"log": helper_text(helper_call("auto-updates-log", timeout=60))})
@@ -748,6 +754,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if action not in ("enable", "disable"):
                 raise ApiError(400, "unsupported_action", "Unsupported action.")
             return self.send_json(202, create_job("auto-updates", (action,)))
+        if path == "/api/backup":
+            action = str(data.get("action", ""))
+            if action in ("enable", "disable"):   # the helper checks the choices
+                options = {key: data.get(key) for key in ("mount", "keep", "share")}
+                return self.send_json(202, create_job("backup-set", (action,), stdin=json.dumps(options)))
+            if action == "run":
+                return self.send_json(202, create_job("backup-now"))
+            if action == "restore":
+                args = tuple(str(data.get(key, "")) for key in ("host", "stamp", "item"))
+                if not all(BACKUP_PART_RE.fullmatch(part) for part in args):
+                    raise ApiError(400, "unsupported_action", "Unknown backup.")
+                return self.send_json(202, create_job("backup-restore", args))
+            raise ApiError(400, "unsupported_action", "Unsupported action.")
         if path == "/api/tailscale-login":
             try:
                 return self.send_json(200, json.loads(helper_call("tailscale-login", timeout=60)))

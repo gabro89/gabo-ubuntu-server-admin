@@ -1,10 +1,13 @@
 #!/usr/bin/python3
 """Root-owned command broker. Only fixed administrative operations are accepted."""
 
+import contextlib
 import ipaddress
 import json
 import os
 import re
+import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -1313,7 +1316,7 @@ def dns_stub_listener(enable):
     run(["/usr/bin/systemctl", "restart", "systemd-resolved.service"], timeout=120)
 
 
-def install_app(app_id, options):
+def install_app(app_id, options, keep_compose=False):
     app = app_definition(app_id)
     log = []
     if app["kind"] == "apt":
@@ -1335,7 +1338,7 @@ def install_app(app_id, options):
         allow_nonlocal_bind(log)
         binds = app_binds()
     host_network = bool(app.get("dns")) and on_host_network(app_id)
-    folder, command = app_compose(docker, app_id, app, binds, rebind=host_network)
+    folder, command = app_compose(docker, app_id, app, binds, rebind=host_network or keep_compose)
     log.append("$ docker compose pull")
     pulled = run(command + ["pull"], timeout=30 * 60)
     log.append((pulled.stdout + pulled.stderr)[-3000:])
@@ -1570,6 +1573,331 @@ def tailscale_login():
     return state
 
 
+# ------------------------------------------------------------------ backups
+# Every night one .tar.gz per program (and one of the settings, one of the share) goes to another disk or a NAS that is
+# mounted on the server: <mount>/gabo-backup/<server>/<time>/<item>.tar.gz
+BACKUP_STATE = "/var/lib/gabo-server-admin-backup"   # root's: the choices and the last result
+BACKUP_FOLDER = "gabo-backup"
+BACKUP_UNIT = "gabo-server-admin-backup.service"
+BACKUP_TIMER = "gabo-server-admin-backup.timer"
+UNIT_DIR = "/etc/systemd/system"
+BACKUP_FS = {"ext2", "ext3", "ext4", "xfs", "btrfs", "zfs", "f2fs", "vfat", "exfat", "ntfs", "ntfs3", "fuseblk", "nfs", "nfs4",
+             "cifs", "smb3"}
+BACKUP_SKIP = ("/boot/", "/var/", "/snap/", "/run/", "/usr/", "/etc/", "/tmp/")
+BACKUP_SETTINGS = (PANEL_ENV, "/etc/samba/smb.conf", "/etc/fail2ban/jail.d", "/etc/fstab")
+BACKUP_KEEP_MAX = 60
+BACKUP_HOST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.-]{0,63}$")
+BACKUP_STAMP_RE = re.compile(r"^\d{8}-\d{6}$")
+BACKUP_LINE_RE = re.compile(r"^([A-Za-z0-9][A-Za-z0-9.-]{0,63})/(\d{8}-\d{6})/([a-z0-9-]{1,40})\.tar\.gz\t(\d+)$")
+
+
+def server_name():
+    return os.uname().nodename
+
+
+def parse_mounts(text):
+    """{mount point: (device, type, options)} from /proc/self/mounts (spaces and the like are octal there: \040)."""
+    mounts = {}
+    for line in text.splitlines():
+        fields = [re.sub(r"\\([0-7]{3})", lambda match: chr(int(match.group(1), 8)), field) for field in line.split(" ")]
+        if len(fields) >= 4:
+            mounts[fields[1]] = (fields[0], fields[2], fields[3].split(","))   # a later mount covers an earlier one
+    return mounts
+
+
+def device_of(path, mounts):
+    """The device a path is on: that of the longest mount point above it."""
+    above = [mount for mount in mounts if (path + "/").startswith(mount.rstrip("/") + "/")]
+    return mounts[max(above, key=len)][0] if above else ""
+
+
+def backup_mounts(mounts):
+    """[(mount point, device)] a backup can go to: writable, and not the disk that holds the system or the data."""
+    used = {device_of(path, mounts) for path in ("/", APPS_DIR, SHARE_DIR)}
+    found = {}
+    for mount, (device, kind, options) in mounts.items():
+        if kind not in BACKUP_FS or device in used or "rw" not in options or (mount + "/").startswith(BACKUP_SKIP):
+            continue
+        if device not in found or len(mount) < len(found[device]):
+            found[device] = mount
+    return sorted((mount, device) for device, mount in found.items())
+
+
+def physical_disks(device):
+    """The disks under a partition, RAID or LVM volume; empty for a network share."""
+    if not device.startswith("/dev/"):
+        return set()
+    result = subprocess.run(["/usr/bin/lsblk", "-s", "-n", "-r", "-o", "NAME,TYPE", device],
+                            capture_output=True, text=True, timeout=30, check=False)
+    return {line.split()[0] for line in result.stdout.splitlines() if line.split()[-1:] == ["disk"]}
+
+
+def backup_file(name):
+    try:
+        with open(os.path.join(BACKUP_STATE, name), encoding="utf-8") as handle:
+            value = json.load(handle)
+    except (OSError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def parse_backups(text):
+    """Newest first: [{"host", "stamp", "items": [{"id", "size"}]}] from "host/stamp/item.tar.gz<tab>size" lines."""
+    found = {}
+    for line in text.splitlines():
+        match = BACKUP_LINE_RE.match(line)
+        if match:
+            host, stamp, item, size = match.groups()
+            found.setdefault((stamp, host), []).append({"id": item, "size": int(size)})
+    return [{"host": host, "stamp": stamp, "items": sorted(items, key=lambda entry: entry["id"])}
+            for (stamp, host), items in sorted(found.items(), reverse=True)]
+
+
+def backup_status():
+    config = backup_file("config.json")
+    mounts = parse_mounts(read_sys("/proc/self/mounts"))
+    system = physical_disks(device_of("/", mounts))
+    destinations = [{"mount": mount, "device": device, "sameDisk": bool(physical_disks(device) & system)}
+                    for mount, device in backup_mounts(mounts)]
+    mounted = config.get("mount") in {entry["mount"] for entry in destinations}
+    backups = []
+    if mounted:   # through `timeout`: a NAS that is switched off must not hold this process
+        listing = subprocess.run(
+            ["/usr/bin/timeout", "-k", "2", "15", "/usr/bin/find", os.path.join(config["mount"], BACKUP_FOLDER),
+             "-mindepth", "3", "-maxdepth", "3", "-type", "f", "-name", "*.tar.gz", "-printf", "%P\\t%s\\n"],
+            capture_output=True, text=True, timeout=30, check=False)
+        backups = parse_backups(listing.stdout)
+    units = {item.get("Id", ""): item for item in systemctl_show(
+        [BACKUP_TIMER, BACKUP_UNIT], ("Id", "ActiveState", "NextElapseUSecRealtime"))}
+    return {
+        "enabled": os.path.isfile(os.path.join(UNIT_DIR, BACKUP_TIMER)),
+        "mount": config.get("mount", ""), "keep": config.get("keep", 7), "share": config.get("share", True),
+        "mounted": mounted, "destinations": destinations, "backups": backups,
+        "shareExists": os.path.isdir(SHARE_DIR),
+        "running": units.get(BACKUP_UNIT, {}).get("ActiveState") == "activating",
+        "next": show_timestamp(units.get(BACKUP_TIMER, {}).get("NextElapseUSecRealtime")),
+        "last": backup_file("status.json"),
+    }
+
+
+def checked_backup_options(options, allowed):
+    mount, keep, share = options.get("mount"), options.get("keep"), options.get("share")
+    if mount not in allowed:
+        raise ValueError("Backups cannot go there: choose a mounted, writable disk that is not the system's.")
+    if not isinstance(keep, int) or isinstance(keep, bool) or not 1 <= keep <= BACKUP_KEEP_MAX:
+        raise ValueError("The number of backups to keep must be between 1 and {}.".format(BACKUP_KEEP_MAX))
+    return {"mount": mount, "keep": keep, "share": share is True}
+
+
+def set_backup(enable, options):
+    if not enable:
+        subprocess.run(["/usr/bin/systemctl", "disable", "--now", BACKUP_TIMER], capture_output=True, timeout=60, check=False)
+        for unit in (BACKUP_TIMER, BACKUP_UNIT):
+            if os.path.exists(os.path.join(UNIT_DIR, unit)):
+                os.remove(os.path.join(UNIT_DIR, unit))
+        run(["/usr/bin/systemctl", "daemon-reload"], timeout=60)
+        return "Nightly backups are off. The existing ones stay."
+    allowed = [mount for mount, _ in backup_mounts(parse_mounts(read_sys("/proc/self/mounts")))]
+    config = checked_backup_options(options, allowed)
+    write_file(os.path.join(BACKUP_STATE, "config.json"), json.dumps(config))
+    write_file(os.path.join(UNIT_DIR, BACKUP_UNIT), """[Unit]
+Description=Gabo Ubuntu Server Admin - backup
+After=docker.service network-online.target remote-fs.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=12h
+ExecStart=/usr/bin/python3 {} backup-run
+""".format(os.path.realpath(__file__)))
+    write_file(os.path.join(UNIT_DIR, BACKUP_TIMER), """[Unit]
+Description=Gabo Ubuntu Server Admin - nightly backup
+
+[Timer]
+OnCalendar=*-*-* 02:30:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+""")
+    run(["/usr/bin/systemctl", "daemon-reload"], timeout=60)
+    run(["/usr/bin/systemctl", "enable", "--now", BACKUP_TIMER], timeout=60)
+    return "Backups go to {} every night at 02:30; the last {} are kept.".format(
+        os.path.join(config["mount"], BACKUP_FOLDER), config["keep"])
+
+
+@contextlib.contextmanager
+def backup_lock():
+    import fcntl
+    os.makedirs(BACKUP_STATE, exist_ok=True)
+    with open(os.path.join(BACKUP_STATE, "lock"), "w", encoding="utf-8") as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise RuntimeError("A backup or a restore is already running.")
+        yield
+
+
+def backup_base(mount):
+    """<mount>/gabo-backup, only while the disk is really mounted: otherwise it would fill the system disk."""
+    try:
+        os.listdir(mount or "/nonexistent")   # an automount comes up when it is used
+    except OSError:
+        pass
+    if mount not in [entry for entry, _ in backup_mounts(parse_mounts(read_sys("/proc/self/mounts")))]:
+        raise RuntimeError("The backup disk is not mounted (or is read-only): {}".format(mount or "-"))
+    return os.path.join(mount, BACKUP_FOLDER)
+
+
+def backup_items(share):
+    """[(id, paths, left out, container)]: the settings, every Docker program with a folder here, the share."""
+    items = [("settings", [path for path in BACKUP_SETTINGS if os.path.exists(path)], [], "")]
+    for app_id, app in APPS.items():
+        folder = os.path.join(APPS_DIR, app_id)
+        if app["kind"] == "docker" and os.path.isfile(os.path.join(folder, "compose.yaml")):
+            left_out = [os.path.join(folder, "cache")] if "cache" in app["dirs"] else []
+            items.append((app_id, [folder], left_out, app["container"]))
+    if share and os.path.isdir(SHARE_DIR):
+        items.append(("share", [SHARE_DIR], [], ""))
+    return [item for item in items if item[1]]
+
+
+def write_archive(target, paths, left_out):
+    command = ["/usr/bin/tar", "--create", "--file=" + target, "--use-compress-program=gzip -1", "--numeric-owner",
+               "--directory=/", "--anchored", "--no-wildcards"]
+    command += ["--exclude=" + path.lstrip("/") for path in left_out] + ["--"] + [path.lstrip("/") for path in paths]
+    result = subprocess.run(command, capture_output=True, text=True, errors="replace", timeout=12 * 60 * 60, check=False,
+                            env={"LC_ALL": "C", "PATH": "/usr/bin:/bin"})
+    if result.returncode > 1:   # 1: a file of the share changed while it was read; the rest is complete
+        raise RuntimeError(result.stderr.strip()[-1500:] or "tar failed.")
+    run(["/usr/bin/gzip", "-t", target], timeout=12 * 60 * 60)   # what is on the disk can be read back
+
+
+def container_runs(docker, name):
+    if not docker or not name:
+        return False
+    result = subprocess.run([docker, "inspect", "--format", "{{.State.Running}} {{.State.Paused}}", name],
+                            capture_output=True, text=True, timeout=30, check=False)
+    return result.stdout.split() == ["true", "false"]
+
+
+def old_backups(names, keep):
+    return sorted(name for name in names if BACKUP_STAMP_RE.fullmatch(name))[:-keep]
+
+
+def make_backup(config):
+    """Writes one backup and removes the ones over the limit. Returns its name (the time)."""
+    folder = backup_base(config.get("mount"))
+    for path in (folder, os.path.join(folder, server_name())):
+        if os.path.islink(path):
+            raise RuntimeError("{} is a link; the backup needs a real folder.".format(path))
+        os.makedirs(path, mode=0o700, exist_ok=True)
+        folder = path
+    for name in os.listdir(folder):   # of a run that was cut off
+        if name.startswith(".partial-") and BACKUP_STAMP_RE.fullmatch(name[len(".partial-"):]):
+            shutil.rmtree(os.path.join(folder, name))
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    partial = os.path.join(folder, ".partial-" + stamp)
+    docker = docker_binary()
+    os.mkdir(partial, 0o700)
+    try:
+        for item, paths, left_out, container in backup_items(config.get("share", True)):
+            # paused, the files of a database stay as they are while they are copied; only this program, only so long
+            pause = container_runs(docker, container)
+            try:
+                if pause:
+                    run([docker, "pause", container], timeout=60)
+                write_archive(os.path.join(partial, item + ".tar.gz"), paths, left_out)
+            finally:
+                if pause:
+                    subprocess.run([docker, "unpause", container], capture_output=True, timeout=60, check=False)
+            print("{}: done".format(item), flush=True)
+        os.rename(partial, os.path.join(folder, stamp))
+    except BaseException:
+        shutil.rmtree(partial, ignore_errors=True)
+        raise
+    for name in old_backups(os.listdir(folder), config["keep"]):
+        shutil.rmtree(os.path.join(folder, name))
+    return stamp
+
+
+def backup_run():
+    """The nightly service. SIGTERM (a shutdown) becomes an exception, so that a paused program goes on."""
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit("The backup was interrupted."))
+    os.umask(0o077)
+    result = {"time": int(time.time()), "ok": False, "error": ""}
+    with backup_lock():
+        try:
+            result.update(stamp=make_backup(backup_file("config.json")), ok=True)
+        except BaseException as error:
+            result["error"] = str(error)[-1500:] or type(error).__name__
+            raise
+        finally:
+            result["seconds"] = int(time.time()) - result["time"]
+            write_file(os.path.join(BACKUP_STATE, "status.json"), json.dumps(result))
+    return "Backup finished: " + result["stamp"]
+
+
+def backup_now():
+    """Runs the nightly service now, so the panel's restart does not end it."""
+    if not os.path.isfile(os.path.join(UNIT_DIR, BACKUP_UNIT)):
+        raise ValueError("Backups are not set up.")
+    before = int(time.time())
+    try:
+        run(["/usr/bin/systemctl", "start", BACKUP_UNIT], timeout=3 * 60 * 60)
+    except subprocess.TimeoutExpired:
+        return "The backup is still running in the background."
+    except RuntimeError as error:
+        last = backup_file("status.json")
+        raise RuntimeError(last["error"] if last.get("time", 0) >= before and last.get("error") else str(error))
+    return "Backup finished: " + backup_file("status.json").get("stamp", "")
+
+
+def restore_backup(host, stamp, item):
+    """Puts a program's data (or the share) back from a backup. What is there now is moved aside, never deleted."""
+    if not BACKUP_HOST_RE.fullmatch(host) or not BACKUP_STAMP_RE.fullmatch(stamp):
+        raise ValueError("Unknown backup.")
+    is_app = item != "share"
+    if is_app and app_definition(item)["kind"] != "docker":
+        raise ValueError("This cannot be restored here.")
+    target = os.path.join(APPS_DIR, item) if is_app else SHARE_DIR
+    with backup_lock():
+        archive = os.path.join(backup_base(backup_file("config.json").get("mount")), host, stamp, item + ".tar.gz")
+        if not os.path.isfile(archive):
+            raise ValueError("Unknown backup.")
+        if os.path.ismount(target):
+            raise ValueError("{} is a disk of its own, so it cannot be moved aside. Restore it by hand.".format(target))
+        run(["/usr/bin/gzip", "-t", archive], timeout=3 * 60 * 60)   # before anything is touched
+        docker = docker_binary()
+        if is_app and docker and APPS[item]["container"] in run([docker, "ps", "-a", "--format", "{{.Names}}"], timeout=30).stdout.split():
+            run([docker, "stop", APPS[item]["container"]], timeout=5 * 60)
+            run([docker, "rm", APPS[item]["container"]], timeout=5 * 60)
+        aside = ""
+        if os.path.exists(target):
+            aside = target + ".before-restore-" + time.strftime("%Y%m%d-%H%M%S")
+            os.rename(target, aside)
+        try:
+            run(["/usr/bin/tar", "--extract", "--gzip", "--file=" + archive, "--directory=/", "--numeric-owner",
+                 "--preserve-permissions", "--", target.lstrip("/")], timeout=3 * 60 * 60)
+            log = install_app(item, {}, keep_compose=True) if is_app else ""
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+            if is_app and docker:   # it may already run on the folder that goes away
+                subprocess.run([docker, "rm", "-f", APPS[item]["container"]], capture_output=True, timeout=5 * 60, check=False)
+            shutil.rmtree(target, ignore_errors=True)
+            if aside:
+                os.rename(aside, target)
+                if is_app:
+                    with contextlib.suppress(OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+                        install_app(item, {}, keep_compose=True)
+            raise RuntimeError("Not restored, the data from before is back. {}".format(error))
+    done = "Restored from {}: {}".format(stamp, target)
+    if aside:
+        done += "\nThe data from before is in {}; delete it when everything works.".format(aside)
+    return (log + "\n" + done).strip()[-12000:]
+
+
 def read_options():
     """Options sent on standard input as JSON (a password must not be visible in the process list)."""
     if sys.stdin is None or sys.stdin.isatty():
@@ -1625,6 +1953,16 @@ def dispatch(args):
         return set_auto_updates(args[1] == "enable")
     if args == ["auto-updates-log"]:
         return auto_updates_log()
+    if args == ["backup"]:
+        return backup_status()
+    if args == ["backup-run"]:   # the nightly service
+        return backup_run()
+    if args == ["backup-now"]:
+        return backup_now()
+    if len(args) == 2 and args[0] == "backup-set" and args[1] in ("enable", "disable"):
+        return set_backup(args[1] == "enable", read_options())
+    if len(args) == 4 and args[0] == "backup-restore":
+        return restore_backup(*args[1:])
     if args == ["check-updates"]:
         return check_package_updates()
     if args == ["upgrade"]:

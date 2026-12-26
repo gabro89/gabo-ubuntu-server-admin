@@ -236,14 +236,16 @@ case "$CMD" in
     case "$(printf '%s' "$a" | tr '[:upper:]' '[:lower:]')" in y|yes|i|igen) ;; *) die "Megszakítva." "Cancelled." ;; esac
     # HTTPS through Tailscale would point at nothing (it is turned off only if it passes on to this panel)
     /usr/local/libexec/gabo-server-admin-helper tailscale-https disable >/dev/null 2>&1 || true
-    systemctl disable --now "$SERVICE" gabo-server-admin-update.path gabo-server-admin-autoupdate.timer >/dev/null 2>&1 || true
+    systemctl disable --now "$SERVICE" gabo-server-admin-update.path gabo-server-admin-autoupdate.timer \
+      gabo-server-admin-backup.timer >/dev/null 2>&1 || true
     systemctl disable gabo-server-admin-wol.service >/dev/null 2>&1 || true
     rm -f "$UNIT" "$BIN" /etc/systemd/system/gabo-server-admin-update.service /etc/systemd/system/gabo-server-admin-update.path \
           /etc/systemd/system/gabo-server-admin-autoupdate.service /etc/systemd/system/gabo-server-admin-autoupdate.timer \
           /etc/systemd/system/gabo-server-admin-wol.service \
+          /etc/systemd/system/gabo-server-admin-backup.service /etc/systemd/system/gabo-server-admin-backup.timer \
           /etc/sudoers.d/gabo-server-admin /usr/local/libexec/gabo-server-admin-helper /var/log/gabo-server-admin-update.log \
           "$SIGNERS"
-    rm -rf /var/lib/gabo-server-admin
+    rm -rf /var/lib/gabo-server-admin /var/lib/gabo-server-admin-backup   # the backups themselves stay
     systemctl daemon-reload
     userdel "$APP_USER" 2>/dev/null || true
     ok "Szolgáltatás eltávolítva." "Service removed."

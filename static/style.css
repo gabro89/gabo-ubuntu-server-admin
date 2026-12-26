@@ -55,7 +55,7 @@
 * { box-sizing: border-box; }
 html { scroll-padding-top: 76px; }
 body { margin: 0; background: var(--bg); color: var(--text); font: .9375rem/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
-button, input { font: inherit; }
+button, input, select { font: inherit; }
 h1, h2, h3, h4, p { margin-top: 0; }
 h1 { margin-bottom: 0; font-size: 1.125rem; font-weight: 650; letter-spacing: -.01em; }
 h2 { margin-bottom: 4px; font-size: 1.3125rem; font-weight: 650; line-height: 1.25; letter-spacing: -.018em; text-wrap: balance; }
@@ -86,7 +86,7 @@ footer { padding: 4px 2px 18px; color: var(--muted); font-size: .8125rem; }
 
 /* ------------------------------------------------------------------ controls */
 label { display: block; margin: 18px 0 7px; font-size: .875rem; font-weight: 550; }
-input { width: 100%; padding: 11px 13px; border: 1px solid var(--line); border-radius: 11px; background: var(--fill); color: var(--text); }
+input, select { width: 100%; padding: 11px 13px; border: 1px solid var(--line); border-radius: 11px; background: var(--fill); color: var(--text); }
 input::placeholder { color: var(--muted); opacity: 1; }
 input[type="checkbox"] { flex: none; width: 20px; height: 20px; margin: 0; padding: 0; accent-color: var(--accent-fill); }
 input:disabled { opacity: .5; }
@@ -307,6 +307,7 @@ dialog[open]::backdrop { opacity: 1; }
 .small-note { font-size: .8125rem; }
 .pkg-list { max-height: 240px; overflow: auto; margin: 8px 0 12px; padding: 10px 12px 10px 30px; border-radius: 11px; background: var(--fill); columns: 2; column-gap: 24px; }
 .pkg-list.bad code { color: var(--red); }
+#confirm-body .bk-note { margin-top: 14px; font-size: .8125rem; }
 .wake-option { margin-top: 14px; padding: 14px; border-radius: 14px; background: var(--fill); }
 #confirm-body .wake-option label { display: flex; align-items: center; gap: 10px; margin: 0; font-weight: 600; }
 .wake-option input[type="datetime-local"] { max-width: 260px; margin-top: 12px; background: var(--panel); }

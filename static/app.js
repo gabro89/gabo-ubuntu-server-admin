@@ -38,11 +38,13 @@ function renderTabs() {
 function renderOverviewAlert(counts) {
   const alert = $("#overview-alert");
   const issue = autoUpdatesIssue();
+  const backup = backupIssue();
   const lines = [
     ["services", counts.services && t("ov_failed_services", counts.services)],
     ["timers", counts.timers && t("ov_failed_timers", counts.timers)],
     ["containers", counts.containers && t("ov_failed_containers", counts.containers)],
     ["auto-updates", issue && t(`au_issue_${issue}`)],   // not a view: the overview opens and scrolls to the card
+    ["backup-card", backup && t("bk_alert", t(`bk_issue_${backup}`))],
   ].filter(([, text]) => text);
   alert.classList.toggle("hidden", !lines.length);
   const shown = JSON.stringify([LANG, lines]);
@@ -90,6 +92,7 @@ function jobTitle(job) {
   }
   if (job.action === "remove") return t("job_remove", job.args[0]);
   if (job.action === "wol") return t(job.args[0] === "enable" ? "job_wol_enable" : "job_wol_disable", job.args[1]);
+  if (job.action === "backup-restore") return t("job_backup_restore", backupItemName(job.args[2]), backupTime(job.args[1]));
   if (job.action === "auto-updates") return t(job.args[0] === "enable" ? "job_au_enable" : "job_au_disable");
   return t(`job_${job.action.replaceAll("-", "_")}`);
 }
@@ -120,7 +123,7 @@ async function loadStatus() {
   renderApp();
   startSystemPoll();
   showView();
-  await Promise.all([loadSystem(), loadServices(), loadTimers(), loadContainers(), loadPorts(), loadAutoUpdates(), loadPower(), loadJob(), checkAppUpdate(false)]);
+  await Promise.all([loadSystem(), loadServices(), loadTimers(), loadContainers(), loadPorts(), loadAutoUpdates(), loadPower(), loadBackup(), loadJob(), checkAppUpdate(false)]);
 }
 
 function pollJob() {
@@ -216,6 +219,8 @@ async function jobFinished(job) {
   if (action.startsWith("app-") || (state.apps && (packagesChanged || ["service", "container"].includes(action)))) loads.push(loadApps());
   if (action === "auto-updates" || action === "upgrade") loads.push(loadAutoUpdates());
   if (action === "wol") loads.push(loadPower());
+  if (action.startsWith("backup-")) loads.push(loadBackup(), loadTimers());
+  if (action === "backup-restore") loads.push(loadApps(), loadContainers(), loadPorts());
   await Promise.all(loads);
 }
 
@@ -259,6 +264,7 @@ onRefresh("#refresh-containers", loadContainers);
 onRefresh("#refresh-apps", loadApps);
 onRefresh("#refresh-timers", loadTimers);
 onRefresh("#refresh-power", loadPower);
+onRefresh("#refresh-backup", loadBackup);
 onRefresh("#log-refresh", loadLogs);
 $("#job-close").addEventListener("click", () => {
   if (state.job) state.hiddenJob = state.job.id;

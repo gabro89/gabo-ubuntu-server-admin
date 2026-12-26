@@ -5,9 +5,11 @@
      lang=hu|en        language                       sys=open        system services group open
      au=on|off|failed  automatic security updates     pw=off|temp|on  Wake-on-LAN of the wired card
      ts=login|off|on   Tailscale: sign-in needed, connected (HTTPS off or on)
+     bk=on|off|none|failed  backups: on, not set up, no other disk, the last one failed
      after 1.5 s:  q=<text> search services · chip=<n> click a filter chip · open=<unit> open its details ·
                    rm=1 uninstall dialog · sysshow=1 show system services · install=<name> install a program ·
                    log=1 first log · aulog=1 automatic-update log · shutdown=1 (&wake=1) shutdown dialog ·
+                   bkbtn=<n> press a button of the backup card ·
                    scroll=<px>
    A script error shows up as the page title "ERR …" (dev/smoke.py looks for it). */
 (() => {
@@ -118,11 +120,23 @@
         supported: false, enabled: false, persistent: false },
     ],
   };
+  const BK_MODE = new URLSearchParams(location.search).get("bk") || "on";
+  const BK_ITEMS = [{ id: "jellyfin", size: 310 * MB }, { id: "settings", size: 4096 }, { id: "share", size: 42 * GB }, { id: "uptime-kuma", size: 18 * MB }];
+  const MOCK_BACKUP = {
+    enabled: !["off", "none"].includes(BK_MODE), mount: "/mnt/backup", keep: 7, share: true, shareExists: true, running: false,
+    mounted: !["off", "none"].includes(BK_MODE), next: BK_MODE === "off" ? null : NOW + 9 * 3600,
+    destinations: BK_MODE === "none" ? [] : [{ mount: "/mnt/backup", device: "/dev/sdb1", sameDisk: false }, { mount: "/data", device: "/dev/nvme0n1p3", sameDisk: true }],
+    last: BK_MODE === "failed" ? { time: NOW - 9 * 3600, ok: false, error: "tar: Cannot write: No space left on device" }
+      : { time: NOW - 9 * 3600, ok: true, error: "", stamp: "20261226-023000" },
+    backups: ["off", "none"].includes(BK_MODE) ? [] : [{ host: "homeserver", stamp: "20261226-023000", items: BK_ITEMS },
+      { host: "old-server", stamp: "20261225-023000", items: BK_ITEMS.slice(0, 2) }],
+  };
   window.fetch = async (path, options = {}) => {
     const data = (options.method || "GET") !== "GET" ? {}
       : path.startsWith("/api/status") ? { authenticated: true, version: "dev", lang: "hu", host: "homeserver", rebootRequired: false, updateCheck: true, selfupdate: true }
       : path.startsWith("/api/services") ? MOCK_SERVICES
       : path.startsWith("/api/timers") ? MOCK_TIMERS
+      : path.startsWith("/api/backup") ? MOCK_BACKUP
       : path.startsWith("/api/power") ? MOCK_POWER
       : path.startsWith("/api/auto-updates-log") ? { log: MOCK_AU_LOG }
       : path.startsWith("/api/auto-updates") ? MOCK_AU
@@ -162,6 +176,7 @@
     if (QS.get("sysshow")) [...document.querySelectorAll(".system-switch .button")][0].click();
     if (QS.get("install")) [...document.querySelectorAll(".app-card")].find((c) => c.querySelector("h4").textContent.includes(QS.get("install"))).querySelector(".app-actions .button").click();
     if (QS.get("aulog")) [...document.querySelectorAll("#auto-updates .button")].find((b) => /Napló|Log/.test(b.textContent)).click();
+    if (QS.get("bkbtn")) [...document.querySelectorAll("#backup-info .button")][Number(QS.get("bkbtn"))].click();
     if (QS.get("scroll")) window.scrollTo(0, Number(QS.get("scroll")));
     if (QS.get("shutdown")) { document.querySelector("#shutdown").click(); if (QS.get("wake")) document.querySelector("#wake-on").click(); }
     if (QS.get("log")) [...document.querySelectorAll(".service-actions .button")].find((b) => /Napló|Log/.test(b.textContent)).click();

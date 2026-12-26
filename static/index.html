@@ -95,6 +95,17 @@
         </article>
       </section>
 
+      <section class="card" id="backup-card">
+        <div class="section-heading">
+          <div>
+            <h2 data-i18n="bk_title">Backups</h2>
+            <p class="muted" data-i18n="bk_hint">Every night, the data of the programs, the shared folder and the settings are copied to another disk or a NAS.</p>
+          </div>
+          <button id="refresh-backup" class="button secondary" type="button" data-i18n="refresh">Refresh</button>
+        </div>
+        <div id="backup-info"><p class="muted" data-i18n="pw_loading">Loading…</p></div>
+      </section>
+
       <section class="card" id="power-card">
         <div class="section-heading">
           <div>
@@ -224,6 +235,7 @@
   <script src="/ports.js" defer></script>
   <script src="/containers.js" defer></script>
   <script src="/apps.js" defer></script>
+  <script src="/backup.js" defer></script>
   <script src="/logs.js" defer></script>
   <script src="/app.js" defer></script>
 </body>

@@ -312,6 +312,49 @@ jobs:
           app '{"action":"remove","id":"fail2ban"}'
           app '{"action":"remove","id":"tailscale"}'
           status tailscale 'not s["tailscale"]["installed"]'
+      - name: Backup to another disk and restore
+        run: |
+          H=(-K auth.cfg -H 'Content-Type: application/json')
+          wait_job() { for i in $(seq 1 600); do curl -fsS -K auth.cfg "$BASE/api/job" | grep -q '"status": "running"' || break; sleep 0.5; done; curl -fsS -K auth.cfg "$BASE/api/job" | tee job.json; echo; }
+          backup() { curl -fsS "${H[@]}" -d "$1" "$BASE/api/backup" >/dev/null; wait_job; grep -q "\"$2\"" job.json; }
+          status() { curl -fsS -K auth.cfg "$BASE/api/backup" | python3 -c "import json,sys; s = json.load(sys.stdin); print(s); assert $1"; }
+          truncate -s 1G disk.img; mkfs.ext4 -q disk.img
+          sudo mkdir -p /mnt/ci-backup /srv/share; sudo mount -o loop disk.img /mnt/ci-backup
+          APP=/srv/gabo-apps/uptime-kuma; DEST="/mnt/ci-backup/gabo-backup/$(uname -n)"
+          echo one | sudo tee /srv/share/file.txt "$APP/data/ci.txt" >/dev/null
+          status '"/mnt/ci-backup" in [d["mount"] for d in s["destinations"]] and "/" not in [d["mount"] for d in s["destinations"]]'
+          backup '{"action":"enable","mount":"/","keep":2,"share":true}' failed
+          backup '{"action":"enable","mount":"/mnt/ci-backup","keep":2,"share":true}' succeeded
+          systemctl is-enabled gabo-server-admin-backup.timer
+          backup '{"action":"run"}' succeeded
+          status 's["enabled"] and s["next"] and s["last"]["ok"] and {"settings", "share", "uptime-kuma"} <= {i["id"] for i in s["backups"][0]["items"]}'
+          STAMP="$(sudo ls "$DEST")"; NAME="$(uname -n)"
+          test "$(sudo stat -c '%a %U' "$DEST/$STAMP/settings.tar.gz")" = '600 root'
+          # changed since: both come back as they were, the newer data stays beside them, the program runs again
+          echo two | sudo tee /srv/share/file.txt "$APP/data/ci.txt" >/dev/null
+          backup "{\"action\":\"restore\",\"host\":\"$NAME\",\"stamp\":\"$STAMP\",\"item\":\"share\"}" succeeded
+          test "$(sudo cat /srv/share/file.txt)" = one; test "$(sudo sh -c "cat /srv/share.before-restore-*/file.txt")" = two
+          backup "{\"action\":\"restore\",\"host\":\"$NAME\",\"stamp\":\"$STAMP\",\"item\":\"uptime-kuma\"}" succeeded
+          test "$(sudo cat "$APP/data/ci.txt")" = one; sudo sh -c "cat $APP.before-restore-*/data/ci.txt" | grep -qx two
+          for i in $(seq 1 60); do curl -fsS -o /dev/null http://127.0.0.1:3001/ && break; sleep 1; done
+          curl -fsS -o /dev/null http://127.0.0.1:3001/
+          # a damaged archive changes nothing
+          sudo cp -r "$DEST/$STAMP" "$DEST/20200101-000000"; sudo truncate -s 100 "$DEST/20200101-000000/uptime-kuma.tar.gz"
+          backup "{\"action\":\"restore\",\"host\":\"$NAME\",\"stamp\":\"20200101-000000\",\"item\":\"uptime-kuma\"}" failed
+          test "$(sudo docker inspect -f '{{.State.Running}}' uptime-kuma)" = true
+          # with the program running: it goes on afterwards, and only the newest two backups stay
+          backup '{"action":"run"}' succeeded
+          test "$(sudo docker inspect -f '{{.State.Running}} {{.State.Paused}}' uptime-kuma)" = 'true false'
+          test "$(sudo ls "$DEST" | wc -l)" = 2; sudo test ! -e "$DEST/20200101-000000"
+          # without the disk: a clear failure, and nothing is written into its empty folder
+          sudo umount /mnt/ci-backup
+          backup '{"action":"run"}' failed; grep -q 'not mounted' job.json
+          test -z "$(ls -A /mnt/ci-backup)"
+          status 'not s["mounted"] and not s["last"]["ok"]'
+          backup '{"action":"disable"}' succeeded
+          test ! -e /etc/systemd/system/gabo-server-admin-backup.timer
+          sudo systemctl reset-failed gabo-server-admin-backup.service || true
+          sudo docker rm -f uptime-kuma >/dev/null
       - name: Management command
         run: |
           gabo-server-admin version

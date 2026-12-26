@@ -37,6 +37,10 @@ PAGES = [
     ("?lang=en&au=off&pw=temp#overview", "view-overview", "Automatic security updates are off"),
     ("?lang=en&open=nginx#services", "view-services", "nginx.org"),
     ("?lang=en&shutdown=1&wake=1#overview", "view-overview", "Switch back on by itself at"),
+    ("?lang=en&bk=failed#overview", "view-overview", "The last backup failed."),
+    ("?lang=en&bk=none#overview", "view-overview", "There is no other writable disk"),
+    ("?lang=en&bk=off&bkbtn=0#overview", "view-overview", "How many backups to keep"),
+    ("?lang=hu&bkbtn=2#overview", "view-overview", "Melyik mentésből"),
     ("?lang=en&aulog=1#overview", "view-overview", "Installing the upgrades failed"),
 ]
 
