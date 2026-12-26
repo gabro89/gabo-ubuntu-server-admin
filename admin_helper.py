@@ -1646,6 +1646,69 @@ def tailscale_login():
     return state
 
 
+# ------------------------------------------------------------------ disk health: the disks' own self-check (SMART)
+SMARTCTL = "/usr/sbin/smartctl"
+SMART_BAD_SECTORS = (5, 197, 198)   # reallocated, waiting for reallocation, unreadable: the ones that foretell a failure
+SMART_WORN = 90                     # % of an SSD's planned lifetime
+
+
+def parse_smart(text):
+    """{"health": "good" | "warning" | "failing" | "asleep" | "unknown", …} from the JSON answer of smartctl."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        data = None
+    data = data if isinstance(data, dict) else {}
+    passed = (data.get("smart_status") or {}).get("passed")
+    messages = " ".join(str(item.get("string", "")) for item in (data.get("smartctl") or {}).get("messages") or [])
+    nvme = data.get("nvme_smart_health_information_log") or {}
+    table = (data.get("ata_smart_attributes") or {}).get("table") or []
+    sectors = sum((item.get("raw") or {}).get("value", 0) for item in table if item.get("id") in SMART_BAD_SECTORS)
+    errors = sectors + nvme.get("media_errors", 0)
+    worn = nvme.get("percentage_used")
+    if passed is False or nvme.get("critical_warning"):
+        health = "failing"
+    elif errors or (worn or 0) >= SMART_WORN:
+        health = "warning"
+    elif passed:
+        health = "good"
+    else:
+        health = "asleep" if re.search(r"STANDBY|SLEEP", messages) else "unknown"
+    return {"health": health, "errors": errors, "worn": worn, "temperature": (data.get("temperature") or {}).get("current"),
+            "hours": (data.get("power_on_time") or {}).get("hours")}
+
+
+def disk_health():
+    if not os.access(SMARTCTL, os.X_OK):
+        return {"installed": False, "disks": []}
+    listing = json.loads(run(["/usr/bin/lsblk", "-J", "-b", "-d", "-o", "NAME,TYPE,SIZE,MODEL"], timeout=30).stdout)
+    disks = []
+    for item in listing.get("blockdevices", []):
+        name = item.get("name", "")
+        if item.get("type") != "disk" or not int(item.get("size") or 0) or name.startswith(("zram", "nbd", "ram", "fd")):
+            continue
+        answer = {}
+        for kind in ([], ["-d", "sat"]):   # many USB cases answer only when asked the second way
+            try:   # standby: a sleeping disk is not woken up. The exit code also tells about the disk, so it is not an error
+                result = subprocess.run([SMARTCTL, "-j", "-H", "-A", "-n", "standby", *kind, "/dev/" + name],
+                                        capture_output=True, text=True, errors="replace", timeout=20, check=False)
+                answer = parse_smart(result.stdout)
+            except subprocess.TimeoutExpired:
+                answer = parse_smart("")
+                break
+            if answer["health"] != "unknown" or not name.startswith("sd"):
+                break
+        disks.append({"name": name, "model": (item.get("model") or "").strip(), "size": int(item["size"]), **answer})
+    return {"installed": True, "disks": disks}
+
+
+def install_smartctl():
+    log = []
+    apt_update(log)
+    apt_install(["--no-install-recommends", "smartmontools"], log)   # the recommended ones may bring a mail server
+    return "\n".join(log)[-12000:]
+
+
 # ------------------------------------------------------------------ security overview (only looks, changes nothing)
 SSH_FAILURE_RE = re.compile(r"^(\d+)(?:\.\d+)? .*?(?:Failed \w+ for|Invalid user) .*?from ([0-9a-fA-F.:]+) port \d+")
 
@@ -2074,6 +2137,10 @@ def dispatch(args):
         return set_auto_updates(args[1] == "enable")
     if args == ["auto-updates-log"]:
         return auto_updates_log()
+    if args == ["disk-health"]:
+        return disk_health()
+    if args == ["disk-health-install"]:
+        return install_smartctl()
     if args == ["security"]:
         return security_status()
     if args == ["backup"]:

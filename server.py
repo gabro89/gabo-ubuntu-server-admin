@@ -658,6 +658,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.send_json(200, json.loads(helper_call("backup", timeout=90)))
             except (RuntimeError, OSError, subprocess.TimeoutExpired, json.JSONDecodeError) as exc:
                 raise ApiError(502, "helper_failed", str(exc))
+        if path == "/api/disk-health":
+            try:
+                return self.send_json(200, json.loads(helper_call("disk-health", timeout=120)))
+            except (RuntimeError, OSError, subprocess.TimeoutExpired, json.JSONDecodeError) as exc:
+                raise ApiError(502, "helper_failed", str(exc))
         if path == "/api/security":
             try:
                 return self.send_json(200, json.loads(helper_call("security", timeout=90)))
@@ -839,6 +844,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                    "The share password must not contain line breaks or control characters.")
                 options["password"] = password
             return self.send_json(202, create_job("app-" + action, (app_id,), stdin=json.dumps(options)))
+        if path == "/api/disk-health":
+            return self.send_json(202, create_job("disk-health-install"))
         if path == "/api/auto-updates":
             action = str(data.get("action", ""))
             if action not in ("enable", "disable"):

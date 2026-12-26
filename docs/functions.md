@@ -10,6 +10,7 @@ What every button runs on the server, what stays afterwards, and its limits. Eve
 | Function | What it does | Good to know | CI |
 |---|---|---|---|
 | System status | reads `/proc`, `/sys` and the disks, every 10 seconds while the page is open | a network drive that does not answer is left out | yes |
+| Disk health | `smartctl -H -A` for each disk when the page opens; the button installs `smartmontools` | does not wake a sleeping disk; disks behind a RAID card, in some USB cases and in virtual machines do not report; a disk can also fail without a sign | partly (virtual disks only) |
 | Check for updates (Ubuntu) | `apt-get update`, then a simulated upgrade | the list shows what *Install updates* would install, new kernels too | no |
 | Install updates | `apt-get --with-new-pkgs upgrade`, changed settings files are kept | not a release upgrade (22.04 → 24.04); it says when a restart is needed | no |
 | Automatic security updates | sets `/etc/apt/apt.conf.d/20auto-upgrades` and the `apt-daily` timers | installs `unattended-upgrades` if missing; does not cover Docker programs | yes |

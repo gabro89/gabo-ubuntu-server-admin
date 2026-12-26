@@ -41,6 +41,8 @@ const state = {
   powerError: "",
   backup: null,          // /api/backup answer
   backupError: "",
+  diskHealth: null,      // /api/disk-health answer
+  diskHealthError: "",
   security: null,        // /api/security answer, only when its overview is switched on
   securityError: "",
 };
@@ -138,6 +140,7 @@ function escapeHtml(text) {
 function renderAll() {
   renderStatus();
   renderSystem();
+  renderDiskHealth();
   renderServices();
   renderTimers();
   renderContainers();

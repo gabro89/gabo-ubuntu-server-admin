@@ -5,6 +5,7 @@
      lang=hu|en        language                       sys=open        system services group open
      au=on|off|failed  automatic security updates     pw=off|temp|on  Wake-on-LAN of the wired card
      ts=login|off|on   Tailscale: sign-in needed, connected (HTTPS off or on)
+     dh=good|bad|off   disk health: fine, failing disks, smartmontools not installed
      sec=on            security overview
      ok=1              nothing has failed
      bk=on|off|none|failed  backups: on, not set up, no other disk, the last one failed
@@ -140,12 +141,20 @@
     backups: ["off", "none"].includes(BK_MODE) ? [] : [{ host: "homeserver", stamp: "20261226-023000", items: BK_ITEMS },
       { host: "old-server", stamp: "20261225-023000", items: BK_ITEMS.slice(0, 2) }],
   };
+  const DH_MODE = new URLSearchParams(location.search).get("dh") || "good";
+  const dh = (name, model, size, extra) => ({ name, model, size, health: "good", errors: 0, worn: null, temperature: 34, hours: 21000, ...extra });
+  const MOCK_HEALTH = DH_MODE === "off" ? { installed: false, disks: [] } : { installed: true, disks: [
+    dh("nvme0n1", "Samsung SSD 970 EVO 250GB", 250e9, { worn: 11, temperature: 41 }),
+    dh("sda", "WDC WD40EFRX-68N32N0", 4e12, DH_MODE === "bad" ? { health: "warning", errors: 16, hours: 52000 } : {}),
+    dh("sdb", "ST2000DM008-2FR102", 2e12, DH_MODE === "bad" ? { health: "failing", errors: 1240 } : { health: "asleep", temperature: null, hours: null }),
+  ] };
   window.fetch = async (path, options = {}) => {
     const data = path === "/api/two-factor" ? { secret: "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP", uri: "otpauth://totp/homeserver" }
       : (options.method || "GET") !== "GET" ? {}
       : path.startsWith("/api/status") ? { authenticated: true, version: "dev", lang: "hu", host: "homeserver", rebootRequired: false, updateCheck: true, selfupdate: true }
       : path.startsWith("/api/services") ? MOCK_SERVICES
       : path.startsWith("/api/timers") ? MOCK_TIMERS
+      : path.startsWith("/api/disk-health") ? MOCK_HEALTH
       : path.startsWith("/api/security") ? { failures: 214, firewall: "active", banned: ["203.0.113.7"],
           addresses: [{ address: "203.0.113.7", count: 180, last: NOW - 3600 }, { address: "198.51.100.23", count: 34, last: NOW - 2 * 86400 }] }
       : path.startsWith("/api/backup") ? MOCK_BACKUP

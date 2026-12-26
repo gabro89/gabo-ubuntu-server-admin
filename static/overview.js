@@ -63,6 +63,51 @@ function renderSystem() {
   fillMeters(disks);
 }
 
+/* ------------------------------------------------------------------ disk health */
+const diskName = (disk) => disk.model || disk.name;
+const sickDisks = () => ((state.diskHealth && state.diskHealth.disks) || []).filter((disk) => ["failing", "warning"].includes(disk.health));
+
+function healthRow(disk) {
+  const color = { good: "good", warning: "warn", failing: "bad" }[disk.health] || "neutral";
+  const facts = [bytes(disk.size),
+    disk.temperature == null ? "" : `${number(disk.temperature, 0)} °C`,
+    disk.hours == null ? "" : t("dh_age", number(disk.hours / 8766)),
+    disk.worn == null ? "" : t("dh_worn", disk.worn),
+    disk.errors ? t("dh_errors", number(disk.errors, 0)) : ""].filter(Boolean);
+  return `<div class="setting-row"><div><strong>${escapeHtml(diskName(disk))}</strong>
+    <small>/dev/${escapeHtml(disk.name)} · ${escapeHtml(facts.join(" · "))}</small></div>
+    <span class="badge ${color}">${escapeHtml(t(`dh_${disk.health}`))}</span></div>`;
+}
+
+function renderDiskHealth() {
+  const target = $("#disk-health");
+  const info = state.diskHealth;
+  if (!info) {
+    target.innerHTML = `<p class="${state.diskHealthError ? "error" : "muted"}">${escapeHtml(state.diskHealthError || t("pw_loading"))}</p>`;
+    return;
+  }
+  if (!info.installed) {
+    target.innerHTML = `<p class="muted">${escapeHtml(t("dh_install_hint"))}</p>`;
+    target.append(actionButton(t("dh_install"), "secondary", () => startJob("/api/disk-health")));
+    return;
+  }
+  target.innerHTML = info.disks.map(healthRow).join("")
+    + (sickDisks().length ? `<p class="error">${escapeHtml(t("dh_advice"))}</p>` : "");
+}
+
+async function loadDiskHealth() {
+  state.diskHealthError = "";
+  try {
+    state.diskHealth = await request("/api/disk-health");
+  } catch (error) {
+    if (error.status === 401) return;
+    state.diskHealth = null;
+    state.diskHealthError = error.message;
+  }
+  renderDiskHealth();
+  renderTabs();
+}
+
 let systemLoading = false;
 
 async function loadSystem() {

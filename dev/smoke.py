@@ -35,6 +35,8 @@ PAGES = [
     ("?lang=en#overview", "view-overview", "The disk /mnt/media is 90% full"),
     ("?lang=en&sec=on#settings", "view-settings", "blocked now: 203.0.113.7"),
     ("?lang=en&twofa=1#settings", "view-settings", "JBSW Y3DP"),
+    ("?lang=en&dh=bad#overview", "view-overview", "ST2000DM008-2FR102 says it is about to fail"),
+    ("?lang=en&dh=off#overview", "view-overview", "installs smartmontools"),
     ("?lang=en#ports", "view-ports", "sshd"),
     ("?lang=en#apps", "view-apps", "Vaultwarden"),
     ("?lang=en#apps", "view-apps", "192.168.1.20, 100.101.102.103"),

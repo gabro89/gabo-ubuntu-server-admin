@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- **New: disk health.** The overview shows what each disk reports about itself (SMART): healthy, has errors or failing, with
+  its temperature, age and wear, and warns at the top before a disk fails. One button installs `smartmontools` for it.
+
 ## 0.19.0 – 2026-12-26
 
 - **New menu with four items**: Overview, Programs, System and Settings; on phones it is at the bottom of the screen. The

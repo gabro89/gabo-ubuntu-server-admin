@@ -64,7 +64,7 @@ const fullDisks = () => ((state.system && state.system.disks) || []).filter((dis
 /* "everything is fine" is said only when every answer came and none was an error */
 function everythingKnown() {
   return Boolean(state.status && !state.status.rebootRequired && state.system && state.services && state.timers && state.containers
-    && state.autoUpdates && state.backup && !(state.systemError || state.servicesError || state.timersError || state.containersError));
+    && state.autoUpdates && state.backup && state.diskHealth && !(state.systemError || state.servicesError || state.timersError || state.containersError));
 }
 
 /* the running programs that have a web page, one click away */
@@ -85,6 +85,7 @@ function renderOverviewAlert(counts) {
   const backup = backupIssue();
   const lines = [
     ...fullDisks().map((disk) => ["", t("ov_disk_full", disk.mount, Math.round(disk.percent))]),
+    ...sickDisks().map((disk) => ["", t(`dh_alert_${disk.health}`, diskName(disk))]),
     ["services", counts.services && t("ov_failed_services", counts.services)],
     ["timers", counts.timers && t("ov_failed_timers", counts.timers)],
     ["containers", counts.containers && t("ov_failed_containers", counts.containers)],
@@ -172,7 +173,7 @@ async function loadStatus() {
   renderTwoFactor();
   startSystemPoll();
   showView();
-  await Promise.all([loadSystem(), loadServices(), loadTimers(), loadContainers(), loadPorts(), loadAutoUpdates(), loadPower(), loadBackup(), loadApps(), loadSecurity(), loadJob(), checkAppUpdate(false)]);
+  await Promise.all([loadSystem(), loadServices(), loadTimers(), loadContainers(), loadPorts(), loadAutoUpdates(), loadPower(), loadBackup(), loadApps(), loadSecurity(), loadDiskHealth(), loadJob(), checkAppUpdate(false)]);
 }
 
 function pollJob() {
@@ -267,6 +268,7 @@ async function jobFinished(job) {
   if (packagesChanged) loads.push(refreshStatus());   // "restart recommended"
   if (action.startsWith("app-") || packagesChanged || ["service", "container"].includes(action)) loads.push(loadApps());
   if (action === "auto-updates" || action === "upgrade") loads.push(loadAutoUpdates());
+  if (action === "disk-health-install") loads.push(loadDiskHealth(), loadServices(), loadTimers());
   if (action === "wol") loads.push(loadPower());
   if (action.startsWith("backup-")) loads.push(loadBackup(), loadTimers());
   if (action === "backup-restore") loads.push(loadApps(), loadContainers(), loadPorts());

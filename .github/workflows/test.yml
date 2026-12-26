@@ -369,6 +369,15 @@ jobs:
           sudo gabo-server-admin status
           sudo gabo-server-admin update --force
           systemctl is-active gabo-server-admin
+      - name: Disk health
+        run: |
+          H=(-K auth.cfg -H 'Content-Type: application/json')
+          wait_job() { for i in $(seq 1 600); do curl -fsS -K auth.cfg "$BASE/api/job" | grep -q '"status": "running"' || break; sleep 0.5; done; curl -fsS -K auth.cfg "$BASE/api/job" | tee job.json; echo; }
+          curl -fsS "${H[@]}" -d '{}' "$BASE/api/disk-health"; wait_job; grep -q '"succeeded"' job.json
+          curl -fsS -K auth.cfg "$BASE/api/disk-health" | tee dh.json; echo
+          # virtual disks have no self-check: they are listed, and not taken for healthy or failing ones
+          python3 -c 'import json; d = json.load(open("dh.json")); assert d["installed"] and d["disks"] and all(x["size"] and x["health"] in ("unknown", "good") for x in d["disks"]), d'
+          systemctl --failed --no-legend | tee failed.txt; ! grep -q smart failed.txt
       - name: Two-step sign-in and the security overview (both optional)
         run: |
           H=(-K auth.cfg -H 'Content-Type: application/json')

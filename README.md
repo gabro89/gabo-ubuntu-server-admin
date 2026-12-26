@@ -163,6 +163,7 @@ Commands that need root ask for sudo by themselves. Settings are stored in `/etc
   them on (installs the package if needed, sets `/etc/apt/apt.conf.d/20auto-upgrades`, enables the apt-daily timers).
 - **Timers**: scheduled tasks with their next and last run and its result; run now, enable, disable, log.
 - Shows when a restart is needed after updates; restarts or shuts down the server after a confirmation.
+- **Disk health**: what each disk reports about itself (SMART), with a warning at the top when one has errors or is failing.
 - **Backups**: every night, copies the data of the Docker programs, the shared folder (`/srv/share`) and the settings to
   another disk or a NAS that is mounted on the server, and keeps the last few. The overview warns when a backup failed
   or the disk is missing. A program or the shared folder can be restored from the page; the present data is kept beside
