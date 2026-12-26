@@ -269,6 +269,40 @@ class AuthenticationApiTests(unittest.TestCase):
         with urllib.request.urlopen(request) as response:
             self.assertEqual(response.status, 200)
 
+    def test_two_step_sign_in(self):
+        def call(path, payload, headers=None):
+            request = urllib.request.Request(self.base_url + path, data=json.dumps(payload).encode(),
+                                             headers={"Content-Type": "application/json", **(headers or {})}, method="POST")
+            try:
+                with urllib.request.urlopen(request) as response:
+                    cookie = (response.headers["Set-Cookie"] or "").split(";", 1)[0]
+                    return response.status, json.loads(response.read()), cookie
+            except urllib.error.HTTPError as error:
+                with error:
+                    return error.code, json.loads(error.read()), ""
+
+        def code(shift):
+            return server.totp_code(secret, int(time.time()) // 30 + shift)
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(server, "TOTP_FILE", server.Path(folder, "totp.json")), \
+                mock.patch.object(server, "TOTP_USED", [0]), mock.patch.object(server, "login_attempt", return_value=0):
+            _, answer, cookie = call("/api/login", {"password": self.password})
+            mine = {"Cookie": cookie, "X-CSRF-Token": answer["csrf"]}
+            _, answer, cookie = call("/api/login", {"password": self.password})
+            other = {"Cookie": cookie, "X-CSRF-Token": answer["csrf"]}
+            self.assertEqual(call("/api/two-factor", {"action": "start"})[0], 401)
+            secret = call("/api/two-factor", {"action": "start"}, mine)[1]["secret"]
+            self.assertEqual(call("/api/two-factor", {"action": "enable", "code": code(0)}, other)[1]["code"], "wrong_code")
+            self.assertIsNone(server.totp_secret(), "off until a right code")
+            self.assertEqual(call("/api/two-factor", {"action": "enable", "code": code(-1)}, mine)[0], 200)
+            self.assertEqual(call("/api/two-factor", {"action": "start"}, other)[0], 401, "the other session has ended")
+            self.assertEqual(call("/api/two-factor", {"action": "start"}, mine)[0], 400, "the key is not shown or replaced")
+            self.assertEqual(call("/api/login", {"password": self.password})[1]["code"], "code_required")
+            self.assertEqual(call("/api/login", {"password": "wrong", "code": code(0)})[1]["code"], "wrong_password")
+            self.assertEqual(call("/api/login", {"password": self.password, "code": "abc"})[1]["code"], "wrong_code")
+            self.assertEqual(call("/api/login", {"password": self.password, "code": code(0)})[0], 200)
+            self.assertEqual(call("/api/two-factor", {"action": "disable", "code": code(1)}, mine)[0], 200)
+            self.assertEqual(call("/api/login", {"password": self.password})[0], 200)
+
     def test_a_half_sent_request_does_not_hold_the_server(self):
         self.assertTrue(0 < server.Handler.timeout <= 60)
 

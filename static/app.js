@@ -169,9 +169,10 @@ async function loadStatus() {
   showDashboard();
   renderStatus();
   renderApp();
+  renderTwoFactor();
   startSystemPoll();
   showView();
-  await Promise.all([loadSystem(), loadServices(), loadTimers(), loadContainers(), loadPorts(), loadAutoUpdates(), loadPower(), loadBackup(), loadApps(), loadJob(), checkAppUpdate(false)]);
+  await Promise.all([loadSystem(), loadServices(), loadTimers(), loadContainers(), loadPorts(), loadAutoUpdates(), loadPower(), loadBackup(), loadApps(), loadSecurity(), loadJob(), checkAppUpdate(false)]);
 }
 
 function pollJob() {
@@ -284,10 +285,15 @@ $("#login-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   $("#login-error").classList.add("hidden");
   try {
-    setToken((await post("/api/login", { password: $("#password").value })).csrf);
+    setToken((await post("/api/login", { password: $("#password").value, code: $("#code").value.replace(/\s/g, "") })).csrf);
     $("#password").value = "";
     await loadStatus();
   } catch (error) {
+    if (error.code === "code_required") {   // the password is right, two-step sign-in is on
+      $("#login-code").classList.remove("hidden");
+      $("#code").focus();
+      return;
+    }
     $("#login-error").textContent = error.message;
     $("#login-error").classList.remove("hidden");
   }
@@ -313,6 +319,8 @@ onRefresh("#refresh-apps", loadApps);
 onRefresh("#refresh-timers", loadTimers);
 onRefresh("#refresh-power", loadPower);
 onRefresh("#refresh-backup", loadBackup);
+onRefresh("#twofa-toggle", toggleTwoFactor);
+onRefresh("#security-toggle", toggleSecurity);
 onRefresh("#log-refresh", loadLogs);
 $("#job-close").addEventListener("click", () => {
   if (state.job) state.hiddenJob = state.job.id;

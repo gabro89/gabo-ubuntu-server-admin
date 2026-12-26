@@ -7,6 +7,9 @@
 - **New menu with four items**: Overview, Programs, System and Settings; on phones it is at the bottom of the screen. The
   old addresses (`#services`…) still work. The overview starts with whether everything is fine, or with what is not (an
   almost full disk too), then links to your running programs, and shows backups and updates in one line each.
+- **Two optional security functions** under Settings, both off by default: **two-step sign-in** with an authenticator app
+  (lost phone: `sudo gabo-server-admin 2fa-off`), and a **security overview** with the failed SSH sign-ins of the last
+  7 days, the addresses Fail2ban blocks and the state of the firewall.
 
 ## 0.18.0 – 2026-12-26
 

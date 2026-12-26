@@ -33,6 +33,8 @@ PAGES = [
     ("?lang=en#backup-card", "view-settings", "Back up now"),
     ("?lang=en&ok=1#overview", "view-overview", "Everything is fine"),
     ("?lang=en#overview", "view-overview", "The disk /mnt/media is 90% full"),
+    ("?lang=en&sec=on#settings", "view-settings", "blocked now: 203.0.113.7"),
+    ("?lang=en&twofa=1#settings", "view-settings", "JBSW Y3DP"),
     ("?lang=en#ports", "view-ports", "sshd"),
     ("?lang=en#apps", "view-apps", "Vaultwarden"),
     ("?lang=en#apps", "view-apps", "192.168.1.20, 100.101.102.103"),

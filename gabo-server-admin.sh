@@ -229,6 +229,12 @@ case "$CMD" in
     exec bash "$DIR/install.sh" --password
     ;;
 
+  2fa-off)
+    need_root "$@"
+    rm -f /var/lib/gabo-server-admin/totp.json
+    ok "A kétlépcsős belépés ki van kapcsolva, elég a jelszó." "Two-step sign-in is off, the password is enough."
+    ;;
+
   uninstall)
     need_root "$@"
     printf '%s' "$(m 'Biztosan eltávolítod a Gabo Ubuntu Server Admint? [i/N]: ' 'Really uninstall Gabo Ubuntu Server Admin? [y/N]: ')"
@@ -275,6 +281,7 @@ case "$CMD" in
       "$C" "update --main" "$N" "$(m 'a még ki nem adott legújabb kód (teszteléshez)' 'the newest unreleased code (for testing)')" \
       "$C" "config" "$N" "$(m 'a telepítő varázsló újra (port, jelszó, frissítések)' 'run the setup wizard again (port, password, updates)')" \
       "$C" "password" "$N" "$(m 'jelszó módosítása' 'change the password')" \
+      "$C" "2fa-off" "$N" "$(m 'kétlépcsős belépés kikapcsolása (elveszett telefon)' 'switch off two-step sign-in (lost phone)')" \
       "$C" "restart | start | stop" "$N" "$(m 'szolgáltatás kezelése' 'control the service')" \
       "$C" "logs" "$N" "$(m 'napló (Ctrl+C: kilépés)' 'log (Ctrl+C to quit)')" \
       "$C" "uninstall" "$N" "$(m 'eltávolítás' 'uninstall')"

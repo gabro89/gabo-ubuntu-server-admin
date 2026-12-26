@@ -41,6 +41,8 @@ const state = {
   powerError: "",
   backup: null,          // /api/backup answer
   backupError: "",
+  security: null,        // /api/security answer, only when its overview is switched on
+  securityError: "",
 };
 const SYSTEM_REFRESH_MS = 10000;
 
@@ -145,6 +147,8 @@ function renderAll() {
   renderAutoUpdates();
   renderPower();
   renderBackup();
+  renderTwoFactor();
+  renderSecurity();
   renderApp();
   renderJob();
 }

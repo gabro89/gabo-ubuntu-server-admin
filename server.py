@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Authenticated, dependency-free web interface for a small set of Ubuntu admin tasks."""
 
+import base64
 import hashlib
 import hmac
 import http.cookies
@@ -48,6 +49,7 @@ UPDATE_CHECK = os.environ.get("GSA_UPDATE_CHECK", "1").strip().lower() not in ("
 REPO = os.environ.get("GSA_REPO", "gabro89/gabo-ubuntu-server-admin").strip()
 STATE_DIR = Path(os.environ.get("GSA_STATE_DIR", "/var/lib/gabo-server-admin"))
 SESSIONS_FILE = STATE_DIR / "sessions.json"
+TOTP_FILE = STATE_DIR / "totp.json"
 UPD_REQUEST = STATE_DIR / "update-request"
 UPD_LOG = Path("/var/log/gabo-server-admin-update.log")
 UPD_PATH_UNIT = Path("/etc/systemd/system/gabo-server-admin-update.path")
@@ -57,7 +59,7 @@ MAX_BODY = 16 * 1024
 MAX_CONNECTIONS = 40   # at once from one address; a browser opens about 6
 UPDATE_EVERY = 24 * 60 * 60
 # the page's scripts, in the order index.html loads them (app.js last: it starts the page)
-SCRIPTS = ("i18n", "catalog", "core", "services", "timers", "overview", "ports", "containers", "apps", "backup", "logs", "app")
+SCRIPTS = ("i18n", "catalog", "core", "services", "timers", "overview", "ports", "containers", "apps", "backup", "security", "logs", "app")
 STATIC_FILES = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
@@ -100,6 +102,41 @@ def verify_password(password):
 def password_hash(password, salt, iterations=310_000):
     digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, iterations)
     return "pbkdf2_sha256:{}:{}:{}".format(iterations, salt.hex(), digest.hex())
+
+
+# --- two-step sign-in, only when switched on in the settings: the 6-digit codes of an authenticator app (RFC 6238)
+TOTP_LOCK = threading.Lock()
+TOTP_PENDING = {}   # {session: secret} between showing the key and the first right code
+TOTP_USED = [0]     # the time step of the last accepted code: a code works once
+
+
+def totp_code(secret, step):
+    digest = hmac.new(base64.b32decode(secret), step.to_bytes(8, "big"), "sha1").digest()
+    offset = digest[-1] & 15
+    return "{:06d}".format((int.from_bytes(digest[offset:offset + 4], "big") & 0x7FFFFFFF) % 1_000_000)
+
+
+def totp_secret():
+    """None when it is off. A file that cannot be read counts as on, and no code fits it: never a silent way around."""
+    try:
+        return str(json.loads(TOTP_FILE.read_text(encoding="utf-8"))["secret"])
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, KeyError, TypeError):
+        return ""
+
+
+def totp_ok(secret, code):
+    """One step (30 s) of difference between the clocks is accepted either way."""
+    if not secret or not re.fullmatch(r"[0-9]{6}", code):
+        return False
+    now = int(time.time()) // 30
+    with TOTP_LOCK:
+        for step in (now - 1, now, now + 1):
+            if step > TOTP_USED[0] and hmac.compare_digest(totp_code(secret, step), code):
+                TOTP_USED[0] = step
+                return True
+    return False
 
 
 # --- sessions: only token hashes are kept, on disk too, so a restart (e.g. an update) does not sign users out
@@ -553,6 +590,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 "rebootRequired": Path("/run/reboot-required").exists(),
                 "updateCheck": UPDATE_CHECK,
                 "selfupdate": self_update_ok(),
+                "twoFactor": totp_secret() is not None,
             })
         self.require_session()
         if path == "/api/services":
@@ -620,6 +658,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.send_json(200, json.loads(helper_call("backup", timeout=90)))
             except (RuntimeError, OSError, subprocess.TimeoutExpired, json.JSONDecodeError) as exc:
                 raise ApiError(502, "helper_failed", str(exc))
+        if path == "/api/security":
+            try:
+                return self.send_json(200, json.loads(helper_call("security", timeout=90)))
+            except (RuntimeError, OSError, subprocess.TimeoutExpired, json.JSONDecodeError) as exc:
+                raise ApiError(502, "helper_failed", str(exc))
         if path == "/api/auto-updates-log":
             try:
                 return self.send_json(200, {"log": helper_text(helper_call("auto-updates-log", timeout=60))})
@@ -670,6 +713,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 time.sleep(0.25)
         if not correct:
             raise ApiError(403, "wrong_password", "Incorrect password.")
+        secret = totp_secret()
+        if secret is not None:
+            code = str(data.get("code", ""))
+            if not code:
+                raise ApiError(403, "code_required", "The code of the authenticator app is needed too.")
+            if not totp_ok(secret, code):
+                raise ApiError(403, "wrong_code", "Wrong code.")
         with LOGIN_LOCK:
             LOGIN_FAILURES.pop(ip, None)
         token = secrets.token_urlsafe(32)
@@ -679,6 +729,44 @@ class Handler(http.server.BaseHTTPRequestHandler):
             SESSIONS[token_hash] = {"csrf": csrf, "expires": time.time() + SESSION_SECONDS}
             sessions_save()
         return self.send_json(200, {"authenticated": True, "csrf": csrf}, {"Set-Cookie": self._cookie(token, SESSION_SECONDS)})
+
+    def two_factor(self, data, current):
+        action, code = data.get("action"), str(data.get("code", ""))
+        saved = totp_secret()
+        if action == "start" and saved is None:
+            secret = base64.b32encode(secrets.token_bytes(20)).decode()
+            TOTP_PENDING.clear()
+            TOTP_PENDING[current[0]] = secret
+            uri = "otpauth://totp/{}?secret={}&issuer=Gabo%20Server%20Admin".format(
+                urllib.parse.quote(socket.gethostname()), secret)
+            return self.send_json(200, {"secret": secret, "uri": uri})
+        if action not in ("enable", "disable") or (action == "enable") != (saved is None):
+            raise ApiError(400, "unsupported_action", "Unsupported action.")
+        ip = client_ip(self.client_address[0], self.headers.get("X-Forwarded-For", ""))
+        if login_attempt(ip):
+            raise ApiError(429, "too_many_attempts", "Too many attempts. Try again later.")
+        secret = TOTP_PENDING.get(current[0]) if action == "enable" else saved
+        if not totp_ok(secret, code):
+            raise ApiError(403, "wrong_code", "Wrong code.")
+        with LOGIN_LOCK:
+            LOGIN_FAILURES.pop(ip, None)
+        try:
+            if action == "disable":
+                TOTP_FILE.unlink()
+            else:
+                temp = TOTP_FILE.with_suffix(".tmp")
+                with os.fdopen(os.open(str(temp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as handle:
+                    json.dump({"secret": secret}, handle)
+                os.replace(str(temp), str(TOTP_FILE))
+        except OSError as exc:
+            raise ApiError(500, "two_factor_failed", str(exc))
+        TOTP_PENDING.clear()
+        if action == "enable":   # whoever signed in with the password alone has to do it again
+            with SESSIONS_LOCK:
+                for key in [key for key in SESSIONS if key != current[0]]:
+                    del SESSIONS[key]
+                sessions_save()
+        return self.send_json(200, {"ok": True})
 
     @staticmethod
     def package_name(name):
@@ -692,6 +780,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 SESSIONS.pop(current[0], None)
                 sessions_save()
             return self.send_json(200, {"ok": True}, {"Set-Cookie": self._cookie("", 0)})
+        if path == "/api/two-factor":
+            return self.two_factor(data, current)
         if path == "/api/shutdown" and data.get("wakeAt") not in (None, ""):
             wake = data.get("wakeAt")
             now = time.time()

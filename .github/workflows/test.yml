@@ -369,6 +369,19 @@ jobs:
           sudo gabo-server-admin status
           sudo gabo-server-admin update --force
           systemctl is-active gabo-server-admin
+      - name: Two-step sign-in and the security overview (both optional)
+        run: |
+          H=(-K auth.cfg -H 'Content-Type: application/json')
+          curl -fsS -K auth.cfg "$BASE/api/security" | tee sec.json; echo
+          python3 -c 'import json; s = json.load(open("sec.json")); assert s["firewall"] in ("active", "inactive", "missing") and s["failures"] is not None, s'
+          code() { python3 -c 'import json,sys,time; sys.path.insert(0,"."); import server; print(server.totp_code(json.load(open("tf.json"))["secret"], int(time.time()) // 30 + int(sys.argv[1])))' "$1"; }
+          curl -fsS "${H[@]}" -d '{"action":"start"}' "$BASE/api/two-factor" > tf.json
+          curl -fsS "${H[@]}" -d "{\"action\":\"enable\",\"code\":\"$(code 0)\"}" "$BASE/api/two-factor"
+          test "$(sudo stat -c '%a' /var/lib/gabo-server-admin/totp.json)" = 600
+          curl -sS -H 'Content-Type: application/json' -d "{\"password\":\"$PW\"}" "$BASE/api/login" | grep -q code_required
+          curl -fsS -H 'Content-Type: application/json' -d "{\"password\":\"$PW\",\"code\":\"$(code 1)\"}" "$BASE/api/login" | grep -q csrf
+          sudo gabo-server-admin 2fa-off
+          curl -fsS -H 'Content-Type: application/json' -d "{\"password\":\"$PW\"}" "$BASE/api/login" | grep -q csrf
       - name: Sessions survive a restart
         run: |
           sudo systemctl restart gabo-server-admin

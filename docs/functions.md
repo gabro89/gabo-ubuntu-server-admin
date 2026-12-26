@@ -17,6 +17,8 @@ What every button runs on the server, what stays afterwards, and its limits. Eve
 | Wake-on-LAN | `ethtool … wol g`, and a small service that repeats it at boot | one network card; the BIOS must allow it too | partly |
 | Backups: Set up, Back up now | a systemd timer at 02:30 writes `settings`, each Docker program's folder and `/srv/share` as `.tar.gz` files to `<disk>/gabo-backup/<server>/<time>/` | full copies; each program pauses while it is copied; the oldest are deleted; warns when it failed, the disk is missing or there was none for 3 days | yes |
 | Backups: Restore | unpacks one program (and starts it) or the shared folder | the present data is moved to `….before-restore-<time>`; delete that by hand; a damaged archive is refused before anything changes | yes |
+| Two-step sign-in (optional) | asks for the 6-digit code of an authenticator app after the password; the key is in `/var/lib/gabo-server-admin/totp.json` | off by default; the clocks must be right; no QR code, the key is typed or opened on the phone; lost phone: `sudo gabo-server-admin 2fa-off` | yes |
+| Security overview (optional) | reads sshd's journal of the last 7 days, `fail2ban-client status sshd` and `ufw status` | off by default, per browser; changes nothing | partly |
 | Restart, Shut down | `systemctl reboot` / `poweroff`, with a wake time first `rtcwake` | the wake alarm depends on the motherboard | no |
 
 ## Services and timers

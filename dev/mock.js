@@ -5,11 +5,13 @@
      lang=hu|en        language                       sys=open        system services group open
      au=on|off|failed  automatic security updates     pw=off|temp|on  Wake-on-LAN of the wired card
      ts=login|off|on   Tailscale: sign-in needed, connected (HTTPS off or on)
+     sec=on            security overview
      ok=1              nothing has failed
      bk=on|off|none|failed  backups: on, not set up, no other disk, the last one failed
      after 1.5 s:  q=<text> search services · chip=<n> click a filter chip · open=<unit> open its details ·
                    rm=1 uninstall dialog · sysshow=1 show system services · install=<name> install a program ·
                    log=1 first log · aulog=1 automatic-update log · shutdown=1 (&wake=1) shutdown dialog ·
+                   twofa=1 switch on two-step sign-in ·
                    bkbtn=<n> press a button of the backup card ·
                    scroll=<px>
    A script error shows up as the page title "ERR …" (dev/smoke.py looks for it). */
@@ -139,10 +141,13 @@
       { host: "old-server", stamp: "20261225-023000", items: BK_ITEMS.slice(0, 2) }],
   };
   window.fetch = async (path, options = {}) => {
-    const data = (options.method || "GET") !== "GET" ? {}
+    const data = path === "/api/two-factor" ? { secret: "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP", uri: "otpauth://totp/homeserver" }
+      : (options.method || "GET") !== "GET" ? {}
       : path.startsWith("/api/status") ? { authenticated: true, version: "dev", lang: "hu", host: "homeserver", rebootRequired: false, updateCheck: true, selfupdate: true }
       : path.startsWith("/api/services") ? MOCK_SERVICES
       : path.startsWith("/api/timers") ? MOCK_TIMERS
+      : path.startsWith("/api/security") ? { failures: 214, firewall: "active", banned: ["203.0.113.7"],
+          addresses: [{ address: "203.0.113.7", count: 180, last: NOW - 3600 }, { address: "198.51.100.23", count: 34, last: NOW - 2 * 86400 }] }
       : path.startsWith("/api/backup") ? MOCK_BACKUP
       : path.startsWith("/api/power") ? MOCK_POWER
       : path.startsWith("/api/auto-updates-log") ? { log: MOCK_AU_LOG }
@@ -173,6 +178,7 @@
   const QS = new URLSearchParams(location.search);
   try {
     localStorage.setItem("gsa.lang", QS.get("lang") || "hu");
+    localStorage.setItem("gsa.security", QS.get("sec") || "off");
     localStorage.setItem("gsa.services.system", QS.get("sys") || "closed");
   } catch { /* file: URL */ }
   window.addEventListener("load", () => setTimeout(() => {
@@ -183,6 +189,7 @@
     if (QS.get("sysshow")) [...document.querySelectorAll(".system-switch .button")][0].click();
     if (QS.get("install")) [...document.querySelectorAll(".app-card")].find((c) => c.querySelector("h4").textContent.includes(QS.get("install"))).querySelector(".app-actions .button").click();
     if (QS.get("aulog")) [...document.querySelectorAll("#auto-updates .button")].find((b) => /Napló|Log/.test(b.textContent)).click();
+    if (QS.get("twofa")) document.querySelector("#twofa-toggle").click();
     if (QS.get("bkbtn")) [...document.querySelectorAll("#backup-info .button")][Number(QS.get("bkbtn"))].click();
     if (QS.get("scroll")) window.scrollTo(0, Number(QS.get("scroll")));
     if (QS.get("shutdown")) { document.querySelector("#shutdown").click(); if (QS.get("wake")) document.querySelector("#wake-on").click(); }

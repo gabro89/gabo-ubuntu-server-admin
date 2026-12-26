@@ -115,6 +115,7 @@ the check off with `GSA_VERIFY_RELEASES=0` in `/etc/gabo-server-admin.env`.
 | `sudo gabo-server-admin update` | update to the latest release and restart (`--main`: the newest unreleased code) |
 | `sudo gabo-server-admin config` | run the setup wizard again (port, password, updates) |
 | `sudo gabo-server-admin password` | change the password |
+| `sudo gabo-server-admin 2fa-off` | switch off two-step sign-in (lost phone) |
 | `sudo gabo-server-admin restart` | restart the service (`start` and `stop` also work) |
 | `sudo gabo-server-admin logs` | follow the log |
 | `sudo gabo-server-admin uninstall` | remove it |
@@ -173,6 +174,8 @@ Commands that need root ask for sudo by themselves. Settings are stored in `/etc
   Wake-on-LAN has to be allowed in the BIOS too.
 - Shows when a new app version is out, and updates itself from the UI.
 - English and Hungarian interface.
+- **Optional, off by default** (Settings → Security): two-step sign-in with an authenticator app, and an overview of failed
+  SSH sign-ins, blocked addresses and the firewall.
 - Sign-ins survive restarts and updates; repeated wrong passwords are blocked for 15 minutes.
   Every request needs the session cookie and a per-session token that only the panel's own page has.
 

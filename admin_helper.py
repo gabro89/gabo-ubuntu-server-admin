@@ -1646,6 +1646,52 @@ def tailscale_login():
     return state
 
 
+# ------------------------------------------------------------------ security overview (only looks, changes nothing)
+SSH_FAILURE_RE = re.compile(r"^(\d+)(?:\.\d+)? .*?(?:Failed \w+ for|Invalid user) .*?from ([0-9a-fA-F.:]+) port \d+")
+
+
+def parse_ssh_failures(text):
+    """(attempts, [{"address", "count", "last"}] with the most frequent first) from `journalctl -o short-unix`."""
+    found, seen = {}, set()
+    for line in text.splitlines():
+        match = SSH_FAILURE_RE.match(line)
+        if not match:
+            continue
+        stamp, address = int(match.group(1)), match.group(2)
+        port = line.rsplit(" port ", 1)[1].split()[0]
+        if "Invalid user" in line and "Failed" not in line:
+            seen.add((address, port))   # the same try is logged once more as "Failed password for invalid user"
+        elif (address, port) in seen:
+            seen.discard((address, port))
+            continue
+        entry = found.setdefault(address, {"address": address, "count": 0, "last": 0})
+        entry["count"] += 1
+        entry["last"] = max(entry["last"], stamp)
+    addresses = sorted(found.values(), key=lambda entry: (-entry["count"], -entry["last"]))
+    return sum(entry["count"] for entry in addresses), addresses
+
+
+def security_status():
+    # shortcut: at most the last 20000 lines of sshd; count per day in a file if a server gets more in a week
+    log = subprocess.run(["/usr/bin/journalctl", "-t", "sshd", "-t", "sshd-session", "--since=-7d", "-n", "20000",
+                          "-o", "short-unix", "--no-pager", "-q"], capture_output=True, text=True, errors="replace", timeout=60, check=False)
+    failures, addresses = parse_ssh_failures(log.stdout) if log.returncode == 0 else (None, [])
+    banned = None
+    if os.access("/usr/bin/fail2ban-client", os.X_OK):
+        jail = subprocess.run(["/usr/bin/fail2ban-client", "status", "sshd"], capture_output=True, text=True, timeout=30, check=False)
+        if jail.returncode == 0:
+            match = re.search(r"Banned IP list:\s*(.*)", jail.stdout)
+            banned = match.group(1).split() if match else []
+    firewall = "missing"
+    if os.access("/usr/sbin/ufw", os.X_OK):
+        state = subprocess.run(["/usr/sbin/ufw", "status"], capture_output=True, text=True, timeout=30, check=False,
+                               env={"LC_ALL": "C", "PATH": "/usr/sbin:/usr/bin:/sbin:/bin"})
+        firewall = "active" if "Status: active" in state.stdout else "inactive"
+    if firewall != "active" and unit_active("firewalld.service"):
+        firewall = "active"
+    return {"failures": failures, "addresses": addresses[:50], "banned": banned, "firewall": firewall}
+
+
 # ------------------------------------------------------------------ backups
 # Every night one .tar.gz per program (and one of the settings, one of the share) goes to another disk or a NAS that is
 # mounted on the server: <mount>/gabo-backup/<server>/<time>/<item>.tar.gz
@@ -2028,6 +2074,8 @@ def dispatch(args):
         return set_auto_updates(args[1] == "enable")
     if args == ["auto-updates-log"]:
         return auto_updates_log()
+    if args == ["security"]:
+        return security_status()
     if args == ["backup"]:
         return backup_status()
     if args == ["backup-run"]:   # the nightly service
