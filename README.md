@@ -3,6 +3,11 @@
 A small web interface for a personal Ubuntu server. It lists systemd services and shows which ones start at boot,
 starts, stops and enables them, checks and installs Ubuntu package updates, updates itself, and can reboot the server.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/overview-dark.png">
+  <img src="docs/overview-light.png" alt="The overview page: warnings about failed services, then CPU, memory, swap, uptime, temperature and disk usage">
+</picture>
+
 The backend uses only Python's standard library, the UI is plain JavaScript, HTML and CSS: no pip, no npm,
 no database. It needs Python 3.8 or newer and systemd.
 
