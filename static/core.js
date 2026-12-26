@@ -19,6 +19,7 @@ const state = {
   update: null,          // null | "checking" | "fail" | check result from /api/update
   job: null,
   jobPoll: null,
+  hiddenJob: "",         // the id of the task whose panel was closed
   startedJob: "",        // the id of the task started here, until its outcome has been shown
   selfUpdating: false,
   filterText: "",

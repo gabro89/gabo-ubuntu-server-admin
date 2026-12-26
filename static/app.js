@@ -20,15 +20,18 @@ const failedContainers = () => ((state.containers && state.containers.containers
 /* red counts on the tabs, the Containers tab only with Docker, and the warning on the overview */
 function renderTabs() {
   const counts = { services: failedServices().length, timers: failedTimers().length, containers: failedContainers().length };
+  let changed = false;
   for (const tab of document.querySelectorAll(".tab")) {
     const count = counts[tab.dataset.view] || 0;
     const badge = tab.querySelector(".tab-count");
+    changed = changed || badge.textContent !== (count ? String(count) : "");
     badge.classList.toggle("hidden", !count);
     badge.textContent = count ? String(count) : "";
     badge.title = count ? t("tab_failed", count) : "";
   }
   $('.tab[data-view="containers"]').classList.toggle("hidden", Boolean(dockerMissing()));
   if (window.location.hash === "#containers" && dockerMissing()) showView();
+  else if (changed) centerTab();   // the counts make the tabs wider
   renderOverviewAlert(counts);
 }
 
@@ -56,6 +59,12 @@ function renderOverviewAlert(counts) {
   }));
 }
 
+/* on a phone the menu scrolls sideways: keeps the open tab in sight */
+function centerTab() {
+  const tab = $(".tab.active");
+  tab.parentElement.scrollLeft = tab.offsetLeft - (tab.parentElement.clientWidth - tab.offsetWidth) / 2;
+}
+
 function showView() {
   const view = currentView();
   for (const name of VIEWS) $(`#view-${name}`).classList.toggle("hidden", name !== view);
@@ -65,6 +74,7 @@ function showView() {
     if (active) tab.setAttribute("aria-current", "page");
     else tab.removeAttribute("aria-current");
   }
+  centerTab();
   if (view === "apps" && state.status && !state.apps && !state.appsLoading) loadApps();
 }
 
@@ -87,7 +97,7 @@ function jobTitle(job) {
 function renderJob() {
   const job = state.job;
   if (!job || state.selfUpdating) return;
-  $("#job-card").classList.remove("hidden");
+  $("#job-card").classList.toggle("hidden", state.hiddenJob === job.id);
   $("#job-title").textContent = jobTitle(job);
   $("#job-badge").textContent = t(`st_${job.status}`);
   $("#job-badge").className = `badge ${job.status === "succeeded" ? "good" : job.status === "failed" ? "bad" : ""}`;
@@ -138,6 +148,8 @@ async function loadJob() {
   }
   // a quick task may have ended before it was ever seen running
   const justFinished = job.id === state.startedJob || Boolean(state.job && state.job.id === job.id && state.job.status === "running");
+  // on opening the page: only a running task, or one that ended in the last ten minutes
+  if (!state.job && !justFinished && job.status !== "running" && Date.now() / 1000 - job.finished > 600) state.hiddenJob = job.id;
   state.job = job;
   renderJob();
   if (job.status === "running") {
@@ -180,6 +192,10 @@ async function jobFinished(job) {
   if (action === "remove" || action === "package-upgrade") {
     if (job.status === "succeeded" && Array.isArray(state.packages)) state.packages = state.packages.filter((name) => name !== job.args[0]);
     renderPackages();
+  }
+  if (job.status === "failed" && state.hiddenJob === job.id) {   // closed while it ran: its output explains the failure
+    state.hiddenJob = "";
+    renderJob();
   }
   const packagesChanged = ["remove", "package-upgrade", "upgrade", "app-install", "app-remove"].includes(action);
   const loads = [];
@@ -234,8 +250,15 @@ onRefresh("#refresh-apps", loadApps);
 onRefresh("#refresh-timers", loadTimers);
 onRefresh("#refresh-power", loadPower);
 onRefresh("#log-refresh", loadLogs);
+$("#job-close").addEventListener("click", () => {
+  if (state.job) state.hiddenJob = state.job.id;
+  $("#job-card").classList.add("hidden");
+});
 $("#shutdown").addEventListener("click", shutdownServer);
-window.addEventListener("hashchange", showView);
+window.addEventListener("hashchange", () => {
+  showView();
+  if (VIEWS.includes(window.location.hash.slice(1))) window.scrollTo(0, 0);   // the menu can be used from anywhere on the page
+});
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden && state.systemPoll) loadSystem();   // fresh numbers when the tab comes back
 });

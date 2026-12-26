@@ -29,6 +29,11 @@
 - **Fixed:** services started from a template (`wg-quick@wg0`, `postgresql@16-main`) are listed; one broken package
   repository no longer blocks installing programs; Tailscale installs on Debian; AdGuard Home's failed installation
   always gives port 53 back to Ubuntu's resolver; package scripts that need writable and executable memory (Java) run.
+- **New look**, light or dark after the device's setting. The menu stays at the top, a running task and the messages float
+  over the page, and on phones and tablets the tables become stacked rows with larger buttons.
+- A service's row shows only what you use often (start or restart and stop, log, update); **Enable / Disable** moved into
+  its details, which open when you click its name.
+- **Fixed:** the panel could refuse some of the page's own files when the browser asked for all of them at once.
 - Starting a service or container no longer asks for confirmation; lists keep their open rows when they refresh.
 
 ## 0.17.0 – 2026-12-05

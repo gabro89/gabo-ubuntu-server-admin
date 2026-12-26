@@ -145,7 +145,7 @@ Commands that need root ask for sudo by themselves. Settings are stored in `/etc
 - Search by name or description, and quick filters: running, stopped, failed, can be updated, starts at boot.
 - Failed services are listed first in red, with a warning above the list.
 - **Log** button: the last 200 lines of a service's journal, newest first, errors in red.
-- Starts, stops, restarts, enables or disables a service. The app's own service is protected.
+- Starts, stops, restarts, enables or disables a service (the last two in its details). The app's own service is protected.
 - Checks the Ubuntu package repositories and installs the available upgrades, new kernels too (`apt-get upgrade --with-new-pkgs`,
   not a distribution upgrade).
 - **Automatic security updates** (`unattended-upgrades`): whether they are on, when they last ran and what they installed,

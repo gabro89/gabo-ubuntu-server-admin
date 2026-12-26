@@ -258,6 +258,10 @@ function serviceDetails(service) {
   const actions = document.createElement("div");
   actions.className = "svc-details-actions";
   if (service.newVersion) actions.append(actionButton(t("act_update_to", service.newVersion), "good-button", () => upgradePackage(service)));
+  if (!service.protected) {   // rarely used, so not in the row
+    const boot = service.enabled ? "disable" : "enable";
+    actions.append(actionButton(t(`act_${boot}`), "secondary", () => runServiceAction(boot, service.unit)));
+  }
   if (service.removable) actions.append(actionButton(t("act_remove"), "danger-outline", () => removePackage(service)));
   if (actions.childElementCount) panel.append(actions);
   return panel;
@@ -325,11 +329,9 @@ function serviceRows(service) {
   if (service.newVersion && service.package) {
     actions.append(actionButton(t("act_update"), "good-button", () => upgradePackage(service)));
   }
-  const list = service.enabled ? ["start", "restart", "stop", "disable"] : ["enable", "start", "restart", "stop"];
-  for (const action of list) {
-    const button = actionButton(t(`act_${action}`), "secondary", () => runServiceAction(action, service.unit));
-    button.disabled = service.protected;
-    actions.append(button);
+  const running = ["active", "activating", "reloading"].includes(service.active);
+  for (const action of service.protected ? [] : running ? ["restart", "stop"] : ["start"]) {
+    actions.append(actionButton(t(`act_${action}`), "secondary", () => runServiceAction(action, service.unit)));
   }
   actions.append(actionButton(t("act_logs"), failed ? "danger" : "secondary",
     () => openLogs(service.unit, `/api/logs?unit=${encodeURIComponent(service.unit)}`)));

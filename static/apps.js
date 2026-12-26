@@ -24,19 +24,10 @@ function renderApps() {
     target.innerHTML = `<p class="muted">${escapeHtml(t("apps_loading"))}</p>`;
     return;
   }
-  const sections = APP_CATEGORIES.map((category) => {
-    const section = document.createElement("section");
-    section.className = "app-section";
-    const heading = document.createElement("h3");
-    heading.className = "subheading";
-    heading.textContent = t(`cat_${category}`);
-    const grid = document.createElement("div");
-    grid.className = "app-grid";
-    grid.append(...APP_CATALOG.filter((app) => app.category === category).map(appCard));
-    section.append(heading, grid);
-    return section;
-  });
-  target.replaceChildren(...sections);
+  const grid = document.createElement("div");
+  grid.className = "app-grid";
+  grid.append(...APP_CATEGORIES.flatMap((category) => APP_CATALOG.filter((app) => app.category === category)).map(appCard));
+  target.replaceChildren(grid);
 }
 
 function appFacts(app, status) {
@@ -60,14 +51,14 @@ function appCard(app) {
   const text = appText(app);
   const status = (state.apps && state.apps[app.id]) || { installed: false, running: false };
   const card = document.createElement("article");
-  card.className = `app-card${status.installed ? " installed" : ""}`;
+  card.className = "app-card";
   const stateBadge = status.installed
     ? `<span class="badge ${status.running ? "good" : "warn"}">${escapeHtml(t(status.running ? "app_running" : "app_stopped"))}</span>`
-    : `<span class="badge neutral">${escapeHtml(t("app_not_installed"))}</span>`;
+    : "";
   const facts = appFacts(app, status);
   card.innerHTML = `<div class="app-head"><span class="app-icon" aria-hidden="true">${app.icon}</span>
-      <div><h4>${escapeHtml(text.name)}</h4><div class="app-badges">${stateBadge}
-        <span class="badge">${escapeHtml(t(app.kind === "docker" ? "app_kind_docker" : "app_kind_apt"))}</span></div></div></div>
+      <div><h4>${escapeHtml(text.name)}</h4>
+        <small>${escapeHtml(t(`cat_${app.category}`))} · ${escapeHtml(t(app.kind === "docker" ? "app_kind_docker" : "app_kind_apt"))}</small></div>${stateBadge}</div>
     <p class="app-summary">${escapeHtml(text.summary)}</p>
     <p class="app-details">${escapeHtml(text.details)}</p>
     ${text.note ? `<p class="app-note">ℹ ${escapeHtml(text.note)}</p>` : ""}
