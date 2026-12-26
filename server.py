@@ -753,6 +753,7 @@ def main():
         raise SystemExit("GSA_PORT must be between 1 and 65535.")
     sessions_load()
     http.server.ThreadingHTTPServer.allow_reuse_address = True
+    http.server.ThreadingHTTPServer.request_queue_size = 64   # the default 5 is less than one page load opens at once
     if ":" in HOST:   # --host :: or another IPv6 address
         http.server.ThreadingHTTPServer.address_family = socket.AF_INET6
     server = http.server.ThreadingHTTPServer((HOST, PORT), Handler)

@@ -56,6 +56,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--port", type=int, default=8000)
     args = parser.parse_args()
+    http.server.ThreadingHTTPServer.request_queue_size = 64
     server = http.server.ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
     print("Preview: http://127.0.0.1:{}/?lang=en   (Ctrl+C to stop)".format(args.port), flush=True)
     try:
