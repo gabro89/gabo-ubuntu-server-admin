@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+## 0.18.0 – 2026-12-26
+
 - **New: backups.** Every night, the data of the Docker programs, the shared folder and the settings are copied to another
   disk or a NAS mounted on the server. The overview shows the last one and warns when it failed or the disk is missing.
   A program or the shared folder can be restored from the page; the present data is kept beside it.
