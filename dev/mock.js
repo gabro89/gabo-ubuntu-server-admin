@@ -16,7 +16,7 @@
   window.addEventListener("unhandledrejection", (event) => { document.title = `ERR ${event.reason}`; });
   const svc = (unit, active, group, extra = {}) => ({
     unit, enabled: true, active, description: extra.description || unit, protected: false, group,
-    package: "", version: "", newVersion: "", summary: "", details: "", homepage: "", category: "other",
+    enablement: extra.enabled === false ? "disabled" : "enabled", package: "", version: "", newVersion: "", summary: "", details: "", homepage: "", category: "other",
     removable: group === "installed" && Boolean(extra.package), ...extra,
   });
   const MOCK_SERVICES = [
@@ -127,18 +127,18 @@
       : path.startsWith("/api/auto-updates-log") ? { log: MOCK_AU_LOG }
       : path.startsWith("/api/auto-updates") ? MOCK_AU
       : path.startsWith("/api/apps") ? {
-          jellyfin: { installed: true, running: true, folder: "/srv/gabo-apps/jellyfin", binds: ["*"], rebind: true },
+          jellyfin: { installed: true, running: true, managed: true, folder: "/srv/gabo-apps/jellyfin", binds: ["*"], rebind: true },
           syncthing: { installed: false, running: false, folder: "/srv/gabo-apps/syncthing" },
-          "uptime-kuma": { installed: true, running: true, folder: "/srv/gabo-apps/uptime-kuma", binds: ["192.168.1.20", "100.101.102.103"], rebind: false },
+          "uptime-kuma": { installed: true, running: false, managed: true, folder: "/srv/gabo-apps/uptime-kuma", binds: ["192.168.1.20", "100.101.102.103"], rebind: false },
           vaultwarden: { installed: false, running: false },
           adguardhome: { installed: false, running: false },
-          samba: { installed: true, running: true, share: "\\\\homeserver\\share", user: "alex" },
-          fail2ban: { installed: false, running: false },
+          samba: { installed: true, running: true, service: "smbd.service", share: "\\\\homeserver\\share", user: "alex" },
+          fail2ban: { installed: true, running: false, service: "fail2ban.service" },
           tailscale: TS_MODE === "login" ? { installed: true, running: true, state: "NeedsLogin", authUrl: "", ips: [], dnsName: "" }
             : { installed: true, running: true, state: "Running", authUrl: "", ips: ["100.101.102.103"],
                 dnsName: "homeserver.tail1234.ts.net", certDomains: true, https: TS_MODE === "on" ? "on" : "off",
                 httpsUrl: TS_MODE === "on" ? "https://homeserver.tail1234.ts.net" : "" },
-          docker: { installed: true } }
+          docker: { installed: true, running: true } }
       : path.startsWith("/api/remove-preview") ? { package: "samba", remove: ["samba", "samba-vfs-modules", "samba-dsdb-modules"], blocked: [] }
       : path.startsWith("/api/logs") ? { unit: "backup-nas.service", log: MOCK_LOG }
       : path.startsWith("/api/system") ? MOCK_SYSTEM

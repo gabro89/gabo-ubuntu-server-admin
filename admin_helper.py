@@ -21,6 +21,7 @@ TIMER_SERVICE_PROPERTIES = ("Id", "ActiveState", "Result", "ExecMainStatus")
 DOCKER_PATHS = ("/usr/bin/docker", "/usr/local/bin/docker", "/snap/bin/docker")
 CONTAINER_ACTIONS = ("start", "stop", "restart", "update", "remove")
 COMPOSE_LABEL = "com.docker.compose.project."
+NO_NEWER_IMAGE = "There is no newer image."   # the page looks for this sentence (jobFinished in app.js)
 PACKAGE_RE = re.compile(r"^[a-z0-9][a-z0-9+.-]{0,127}$")
 # never removed from the UI, whatever apt would like to take with them
 PROTECTED_PACKAGES = {
@@ -104,9 +105,11 @@ def service_inventory():
     instances = [name for name, item in units.items() if "enabled" not in item]   # e.g. wg-quick@wg0.service
     for item in systemctl_show(instances, ("Id", "UnitFileState")):
         if item.get("Id") in units:
-            units[item["Id"]]["enabled"] = item.get("UnitFileState") in ("enabled", "enabled-runtime")
+            units[item["Id"]].update(enabled=item.get("UnitFileState") in ("enabled", "enabled-runtime"),
+                                     enablement=item.get("UnitFileState", ""))
     for item in units.values():
         item.setdefault("enabled", False)
+        item.setdefault("enablement", "")
         item.setdefault("active", "unknown")
         item.setdefault("description", "")
         item["protected"] = item["unit"] == APP_UNIT
@@ -257,12 +260,14 @@ def installed_package(name):
 
 
 def upgrade_package(name):
-    """Upgrades one installed package (and what it needs), never installing it anew."""
-    return run(
-        ["/usr/bin/apt-get", "-o", "Dpkg::Options::=--force-confold", "install", "--only-upgrade", "-y",
-         installed_package(name)],
-        timeout=60 * 60,
-    ).stdout[-12000:]
+    """Upgrades one installed package (and what it needs), never installing it anew. The lists are refreshed first: the
+    archive no longer has the version that an old list names (404)."""
+    name = installed_package(name)
+    log = []
+    apt_update(log)
+    log.append(run(["/usr/bin/apt-get", "-o", "Dpkg::Options::=--force-confold", "install", "--only-upgrade", "-y", name],
+                   timeout=60 * 60).stdout)
+    return "\n".join(log)[-12000:]
 
 
 def parse_simulated_removal(text):
@@ -323,7 +328,7 @@ def check_package_updates():
         fields = line.split()
         if len(fields) >= 2:
             updates.append(fields[1])
-    return {"updates": updates, "count": len(updates)}
+    return {"updates": updates}
 
 
 # ------------------------------------------------------------------ automatic security updates
@@ -832,12 +837,13 @@ def container_labels(docker, name):
 
 
 def update_container(name):
-    """Pulls the newer image of a Compose container and recreates it when there was one."""
+    """Pulls the newer image of a Compose container and recreates it when there was one. The last line says which."""
     docker, name = known_container(name)
     labels = container_labels(docker, name)
     # An image can carry labels too. Compose sets these two only on containers, so on an image they are forged: they
     # would make root run a compose file that the image's author chose.
-    image = run([docker, "inspect", "--format", "{{.Image}}", name], timeout=30).stdout.strip()
+    image_of = [docker, "inspect", "--format", "{{.Image}}", name]
+    image = run(image_of, timeout=30).stdout.strip()
     if any(COMPOSE_LABEL + key in container_labels(docker, image) for key in ("working_dir", "config_files")):
         raise ValueError("The image of this container sets Compose labels itself, so it is not updated here.")
     project = labels.get("com.docker.compose.project", "")
@@ -857,7 +863,9 @@ def update_container(name):
         command += ["-f", path]
     pulled = run(command + ["pull", service], timeout=30 * 60)
     started = run(command + ["up", "-d", service], timeout=10 * 60)
-    return "\n".join(part for part in (pulled.stdout, pulled.stderr, started.stdout, started.stderr) if part.strip())[-12000:]
+    outcome = NO_NEWER_IMAGE if run(image_of, timeout=30).stdout.strip() == image else "Updated to a newer image."
+    return "\n".join(part for part in (pulled.stdout, pulled.stderr, started.stdout, started.stderr, outcome)
+                     if part.strip())[-12000:]
 
 
 def container_logs(name):
@@ -952,12 +960,15 @@ APPS = {
     },
     "adguardhome": {
         "kind": "docker", "container": "adguardhome", "dirs": ["work", "conf"], "dns": True,
+        # 3000: its setup, and the admin page if that port is chosen there; 8053: the admin page on the setup's default, 80
+        "ports": [(53, 53, "tcp"), (53, 53, "udp"), (3000, 3000, "tcp"), (8053, 80, "tcp")],
         "compose": """services:
   adguardhome:
     image: adguard/adguardhome:latest
     container_name: adguardhome
     restart: unless-stopped
-    network_mode: host
+    ports:
+{ports}
     volumes:
       - ./work:/opt/adguardhome/work
       - ./conf:/opt/adguardhome/conf
@@ -1272,8 +1283,19 @@ def tailscale_repository(log):
     log.append("Tailscale repository added: " + base)
 
 
+def on_host_network(app_id):
+    """AdGuard Home set up before 0.18 runs on the host network, with ports chosen in its setup: it stays so."""
+    folder = os.path.join(APPS_DIR, app_id)
+    try:
+        with open(os.path.join(folder, "compose.yaml"), encoding="utf-8") as handle:
+            return "network_mode: host" in handle.read() and os.path.isfile(os.path.join(folder, "conf", "AdGuardHome.yaml"))
+    except OSError:
+        return False
+
+
 def dns_stub_listener(enable):
-    """AdGuard Home answers DNS on port 53, where Ubuntu's own resolver listens by default."""
+    """On the host network AdGuard Home needs port 53 of every address, where Ubuntu's own resolver listens by default.
+    Newer installations take it only on the server's own addresses, beside the resolver (127.0.0.53)."""
     if enable:
         if not os.path.exists(RESOLVED_DROPIN):
             return   # never switched off
@@ -1312,22 +1334,23 @@ def install_app(app_id, options):
     if app.get("ports"):
         allow_nonlocal_bind(log)
         binds = app_binds()
-    folder, command = app_compose(docker, app_id, app, binds)
+    host_network = bool(app.get("dns")) and on_host_network(app_id)
+    folder, command = app_compose(docker, app_id, app, binds, rebind=host_network)
     log.append("$ docker compose pull")
     pulled = run(command + ["pull"], timeout=30 * 60)
     log.append((pulled.stdout + pulled.stderr)[-3000:])
     log.append("$ docker compose up -d")
     try:
-        if app.get("dns"):
+        if host_network:
             dns_stub_listener(False)
         started = run(command + ["up", "-d"], timeout=10 * 60)
     except (RuntimeError, OSError, subprocess.SubprocessError):
-        if app.get("dns"):
+        if host_network:
             dns_stub_listener(True)
         raise
     log.append((started.stdout + started.stderr)[-3000:])
     log.append("Folder: " + folder)
-    if binds:
+    if binds and not host_network:
         log.append(reach_text(binds))
     return "\n".join(log)[-12000:]
 
@@ -1375,6 +1398,7 @@ def remove_app(app_id):
 
 def apps_status():
     docker = docker_binary()
+    docker_runs = False
     containers_by_name = {}
     if docker:
         try:
@@ -1382,6 +1406,7 @@ def apps_status():
             for line in listing.splitlines():
                 name, _, state = line.partition("\t")
                 containers_by_name[name] = state
+            docker_runs = True
         except (RuntimeError, subprocess.TimeoutExpired):
             pass
     status = {}
@@ -1389,23 +1414,26 @@ def apps_status():
     for app_id, app in APPS.items():
         if app["kind"] == "apt":
             installed = package_installed(app["packages"][0])
-            entry = {"installed": installed, "running": installed and unit_active(app["service"])}
+            entry = {"installed": installed, "running": installed and unit_active(app["service"]), "service": app["service"]}
         else:
             state = containers_by_name.get(app["container"], "")
             entry = {"installed": bool(state), "running": state == "running", "folder": os.path.join(APPS_DIR, app_id)}
-            if state and app.get("ports"):
+            if docker and not docker_runs:   # its containers cannot be seen now, which does not mean "not installed"
+                entry["unknown"] = True
+            if state:
                 try:
                     with open(os.path.join(APPS_DIR, app_id, "compose.yaml"), encoding="utf-8") as handle:
                         bound = bound_addresses(handle.read())
                 except OSError:
                     bound = None   # not installed from here: nothing to change
-                if bound is not None:
+                entry["managed"] = bound is not None   # there is a compose.yaml of ours, so it can be updated here
+                if bound:   # empty on the host network
                     if wanted is None:
                         wanted = app_binds()
                     entry["binds"] = [address for address in bound if address != "127.0.0.1"]
                     entry["rebind"] = needs_rebind(bound, wanted)
         status[app_id] = entry
-    status["docker"] = {"installed": bool(docker)}
+    status["docker"] = {"installed": bool(docker), "running": docker_runs}
     if status["samba"]["installed"]:
         try:
             status["samba"]["share"] = "\\\\{}\\share".format(os.uname().nodename)

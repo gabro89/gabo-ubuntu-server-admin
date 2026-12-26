@@ -71,7 +71,8 @@ admin.example.com {
 }
 ```
 
-Running `sudo gabo-server-admin config` later sets it back to the home network unless you pass the same options.
+Running `sudo gabo-server-admin config` later keeps this. To go back to the home network:
+`sudo gabo-server-admin config --host 0.0.0.0 --no-https`.
 
 A proxy on another machine (or in a Docker container) needs its name in `GSA_ALLOWED_HOSTS` (see [Security](#security)).
 
@@ -118,6 +119,8 @@ Commands that need root ask for sudo by themselves. Settings are stored in `/etc
 
 ## Features
 
+[docs/functions.md](docs/functions.md) lists every button: what it runs on the server, and what can go wrong.
+
 - The page has tabs: **Overview** (server, warnings, system status, updates), **Services**, **Timers**,
   **Containers** (only with Docker), **Ports** and **Recommended programs**. A red number on a tab counts what
   failed there, and the overview lists those failures with a link.
@@ -125,9 +128,9 @@ Commands that need root ask for sudo by themselves. Settings are stored in `/etc
   Vaultwarden and Fail2ban, installed with one click (Ubuntu packages or Docker containers with their data in
   `/srv/gabo-apps`), with their web page, status and an uninstall button that keeps the data. The Docker programs
   listen only on the home network address, the Tailscale address and 127.0.0.1 (Docker opens published ports past
-  ufw, so a port on every address would be open to the internet on a server with a public address). AdGuard Home is
-  the exception: it runs on the host network, and until you finish its setup, the setup page (port 3000) is open on
-  every address of the server, so do that right after installing it.
+  ufw, so a port on every address would be open to the internet on a server with a public address). Until you finish a
+  program's own first setup, anyone on the home network can do it instead of you, so do it right after installing.
+  **Update** on a program's card installs its newer version, or says that there is none.
 - **System status**: CPU use and load, memory, swap, uptime, temperature, and how full each disk is
   (yellow above 80 %, red above 90 %). It refreshes every 10 seconds while the page is open.
 - **Docker containers** (the tab shows when Docker is installed): state and health, CPU and memory, published ports with
@@ -252,6 +255,7 @@ check sign-in, layout, translations and API error handling.
 | `VERSION`, `CHANGELOG.md` | version number and change history |
 | `release.sh` | releases a new version (developer tool) |
 | `release-signers` | the public keys that sign the releases (servers check updates against their own copy) |
+| `docs/functions.md` | every button: what it does on the server, its limits |
 | `tests/` | unit tests, and `check_i18n.js` for the translations |
 | `dev/` | `preview.py` and `mock.js`: the page with sample data; `smoke.py`: every view in a headless browser |
 

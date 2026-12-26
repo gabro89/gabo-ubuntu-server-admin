@@ -70,19 +70,19 @@ const APP_CATALOG = [
     },
   },
   {
-    id: "adguardhome", icon: "🚫", category: "network", kind: "docker", web: { port: 3000, process: "AdGuardHome" },
+    id: "adguardhome", icon: "🚫", category: "network", kind: "docker", web: { port: 3000, otherPort: 8053, process: "AdGuardHome" },
     homepage: "https://adguard.com/adguard-home/overview.html",
     en: {
       name: "AdGuard Home",
       summary: "Blocks ads and trackers for every device at home, also on the TV and in apps.",
       details: "A DNS server that filters out ad and tracker addresses. Set the server's IP address as the DNS server in your router (or on single devices) to use it.",
-      note: "The first opening runs its setup on port 3000; choose a free port for the admin page there (80 if no other web server runs). The server's own DNS settings are adjusted so AdGuard can use port 53.",
+      note: "The first opening runs its setup, open to everyone on the home network until you finish it, so do it right away. For the admin web interface choose port 3000 there, and leave the DNS server on 53.",
     },
     hu: {
       name: "AdGuard Home",
       summary: "Kiszűri a reklámokat és a követőket az otthoni hálózat minden eszközén, a tévén és az appokban is.",
       details: "Egy DNS-szerver, ami kiszűri a reklám- és követőcímeket. A routerben (vagy az egyes eszközökön) állítsd be a szerver IP-címét DNS-szervernek, hogy használja.",
-      note: "Első megnyitáskor a 3000-es porton fut a beállító; ott válassz egy szabad portot az admin felületnek (80-at, ha nem fut más webszerver). A szerver saját DNS-beállítása módosul, hogy az AdGuard használhassa az 53-as portot.",
+      note: "Első megnyitáskor a beállítója fut, ami a befejezéséig az otthoni hálózaton bárkinek nyitva áll, ezért csináld meg rögtön. A webes admin felületnek ott a 3000-es portot add meg, a DNS-szerver maradjon az 53-ason.",
     },
   },
   {

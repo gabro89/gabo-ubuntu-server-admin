@@ -151,7 +151,7 @@ jobs:
           H=(-K auth.cfg -H 'Content-Type: application/json')
           wait_job() { for i in $(seq 1 240); do curl -fsS -K auth.cfg "$BASE/api/job" | grep -q '"status": "running"' || break; sleep 0.5; done; curl -fsS -K auth.cfg "$BASE/api/job" | tee job.json; echo; }
           curl -fsS "${H[@]}" -d '{"action":"update","name":"gsatest-web-1"}' "$BASE/api/container"
-          wait_job; grep -q '"succeeded"' job.json
+          wait_job; grep -q '"succeeded"' job.json; grep -q 'There is no newer image.' job.json
           curl -fsS "${H[@]}" -d '{"action":"remove","name":"gsatest-web-1"}' "$BASE/api/container"
           wait_job; grep -q '"succeeded"' job.json
           test -z "$(docker ps -aq --filter name=gsatest-web-1)"
@@ -273,6 +273,29 @@ jobs:
           status uptime-kuma 'not s["uptime-kuma"]["rebind"] and s["uptime-kuma"]["running"]'
           for i in $(seq 1 60); do curl -fsS -o /dev/null http://127.0.0.1:3001/ && break; sleep 1; done
           curl -fsS -o /dev/null http://127.0.0.1:3001/
+          # update from the program's card
+          status uptime-kuma 's["uptime-kuma"]["managed"]'
+          curl -fsS "${H[@]}" -d '{"action":"update","name":"uptime-kuma"}' "$BASE/api/container"
+          wait_job; grep -q '"succeeded"' job.json; grep -q 'There is no newer image.' job.json
+          # AdGuard Home: beside systemd-resolved, on the home network address only; its setup, then DNS answers
+          IP="$(hostname -I | awk '{print $1}')"
+          app '{"action":"install","id":"adguardhome"}'
+          status adguardhome 's["adguardhome"]["running"] and not s["adguardhome"]["rebind"]'
+          systemctl is-active systemd-resolved; test ! -e /etc/systemd/resolved.conf.d/gabo-adguardhome.conf
+          if sudo ss -Hltn 'sport = :3000 or sport = :53' | grep -E '(0\.0\.0\.0|\*|\[::\]):(53|3000) '; then echo 'AdGuard listens on every address'; exit 1; fi
+          for i in $(seq 1 60); do curl -fsS -o /dev/null "http://$IP:3000/install.html" && break; sleep 1; done
+          curl -fsS -H 'Content-Type: application/json' "http://$IP:3000/control/install/configure" \
+            -d '{"web":{"ip":"0.0.0.0","port":3000},"dns":{"ip":"0.0.0.0","port":53},"username":"ci","password":"ci-password-1"}'
+          for i in $(seq 1 30); do dig +short +time=2 +tries=1 "@$IP" example.com | grep -E '^[0-9.]+$' && break; sleep 1; done
+          dig +short "@$IP" example.com | grep -qE '^[0-9.]+$'
+          curl -fsS -o /dev/null "http://$IP:3000/login.html"
+          app '{"action":"remove","id":"adguardhome"}'
+          # a stopped Docker does not make the programs look uninstalled, and can be started from the page
+          sudo systemctl stop docker.socket docker.service
+          status uptime-kuma 's["uptime-kuma"]["unknown"] and not s["docker"]["running"]'
+          curl -fsS "${H[@]}" -d '{"action":"start","unit":"docker.service"}' "$BASE/api/service"
+          wait_job; grep -q '"succeeded"' job.json
+          status uptime-kuma 's["uptime-kuma"]["installed"] and s["docker"]["running"]'
           app '{"action":"install","id":"tailscale"}'
           curl -fsS "${H[@]}" -d '{}' "$BASE/api/tailscale-login" | tee ts.json; echo
           python3 -c 'import json; t = json.load(open("ts.json")); assert t["authUrl"].startswith("https://login.tailscale.com/"), t'
@@ -345,6 +368,15 @@ jobs:
           curl -fsS -K auth.cfg "$BASE/api/status" | grep -q '"authenticated": true'
           IP="$(hostname -I | awk '{print $1}')"
           test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: admin.example.com' "http://$IP:28100/")" = 200
+      - name: The wizard keeps an HTTPS proxy setup
+        run: |
+          sudo gabo-server-admin config --yes --host 127.0.0.1 --https
+          sudo gabo-server-admin config --yes
+          sudo grep -q '^GSA_HOST=127.0.0.1' /etc/gabo-server-admin.env
+          sudo grep -q '^GSA_COOKIE_SECURE=1' /etc/gabo-server-admin.env
+          sudo gabo-server-admin config --yes --host 0.0.0.0 --no-https
+          sudo grep -q '^GSA_HOST=0.0.0.0' /etc/gabo-server-admin.env
+          sudo grep -q '^GSA_COOKIE_SECURE=0' /etc/gabo-server-admin.env
       # last: switching on may start the daily apt job at once, and its lock would get in the way of other steps
       - name: Automatic security updates
         run: |

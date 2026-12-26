@@ -580,18 +580,18 @@ fi
 NEW_LANG="${OPT_LANG:-${CUR_LANG:-$L}}"
 [ "$MODE" = wizard ] && [ -z "$OPT_LANG" ] && NEW_LANG="$L"
 NEW_PORT="${OPT_PORT:-${CUR_PORT:-$DEFAULT_PORT}}"
+# a first install is for the home network: every address, plain HTTP in the browser (--host 127.0.0.1 --https for an
+# HTTPS reverse proxy instead); run again, the wizard keeps what was set
 NEW_HOST="${OPT_HOST:-${CUR_HOST:-0.0.0.0}}"
 NEW_HTTPS="${OPT_HTTPS:-${CUR_HTTPS:-0}}"
-if [ "$MODE" = wizard ]; then
-  # the wizard sets it up for the home network: every address, plain HTTP in the browser
-  # (--host 127.0.0.1 --https for an HTTPS reverse proxy instead)
-  [ -n "$OPT_HOST" ] || NEW_HOST=0.0.0.0
-  [ -n "$OPT_HTTPS" ] || NEW_HTTPS=0
-fi
 NEW_UPD="${OPT_UPD:-${CUR_UPD:-1}}"
 NEW_AUTO="${OPT_AUTO:-${CUR_AUTO:-0}}"
 NEW_HASH="$CUR_HASH"
 
+access_text() {
+  if [ "$NEW_HOST" = 0.0.0.0 ] && [ "$NEW_HTTPS" = 0 ]; then m 'otthoni hálózat, böngészőből (HTTP)' 'home network, from a browser (HTTP)'
+  else printf '%s, %s' "$NEW_HOST" "$([ "$NEW_HTTPS" = 1 ] && echo HTTPS || echo HTTP)"; fi
+}
 if [ "$MODE" = wizard ]; then
   # 1. port
   step 1 "Port" "Port"
@@ -615,8 +615,13 @@ if [ "$MODE" = wizard ]; then
     fi
     break
   done
-  say "A böngészőből az otthoni hálózatról éred el: http://SZERVER_IP:$NEW_PORT/" \
-      "You reach it from a browser on your home network: http://SERVER_IP:$NEW_PORT/"
+  if [ "$NEW_HOST" = 0.0.0.0 ] && [ "$NEW_HTTPS" = 0 ]; then
+    say "A böngészőből az otthoni hálózatról éred el: http://SZERVER_IP:$NEW_PORT/" \
+        "You reach it from a browser on your home network: http://SERVER_IP:$NEW_PORT/"
+  else
+    say "Elérés: $(access_text). Vissza az otthoni hálózatra: sudo gabo-server-admin config --host 0.0.0.0 --no-https" \
+        "Access: $(access_text). Back to the home network: sudo gabo-server-admin config --host 0.0.0.0 --no-https"
+  fi
 
   # 2. password
   step 2 "Jelszó" "Password"
@@ -660,10 +665,6 @@ case "$NEW_AUTO" in 0|1) ;; *) NEW_AUTO=0 ;; esac
 case "$NEW_LANG" in hu|en) ;; *) NEW_LANG=en ;; esac
 L="$NEW_LANG"
 
-access_text() {
-  if [ "$NEW_HOST" = 0.0.0.0 ] && [ "$NEW_HTTPS" = 0 ]; then m 'otthoni hálózat, böngészőből (HTTP)' 'home network, from a browser (HTTP)'
-  else printf '%s, %s' "$NEW_HOST" "$([ "$NEW_HTTPS" = 1 ] && echo HTTPS || echo HTTP)"; fi
-}
 if [ "$MODE" = wizard ]; then
   onoff() { if [ "$1" = 1 ]; then m 'be' 'on'; else m 'ki' 'off'; fi; }
   echo

@@ -34,6 +34,16 @@
 - A service's row shows only what you use often (start or restart and stop, log, update); **Enable / Disable** moved into
   its details, which open when you click its name.
 - **Fixed:** the panel could refuse some of the page's own files when the browser asked for all of them at once.
+- **Programs can be updated from their own card**, with the answer whether there was a newer version; a stopped one can be
+  started there. When Docker is stopped, the programs no longer look uninstalled, and a button starts it.
+- **AdGuard Home** is installed on the home network and Tailscale addresses only, like the other programs: its setup page is
+  no longer open on every address, it works when ufw is on, and the server's own DNS settings are left alone. One that is
+  already set up stays as it is. Its DHCP server is not available this way.
+- **Fixed:** updating one package refreshes the package lists first; with old lists it failed with *404 Not Found*.
+- **Fixed:** running the setup wizard again keeps `--host` and `--https`; before, it went back to plain HTTP on every address.
+- **Fixed:** Enable / Disable shows only where systemd allows it, and the question says that the service starts or stops
+  now too. The package check shows a list instead of raw data.
+- At most 40 connections at once from one address, so half-sent requests cannot use up the server's memory.
 - Starting a service or container no longer asks for confirmation; lists keep their open rows when they refresh.
 
 ## 0.17.0 – 2026-12-05

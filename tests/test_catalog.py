@@ -1,4 +1,5 @@
 import re
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -34,16 +35,51 @@ class CatalogTests(unittest.TestCase):
             self.assertIn("container_name: " + app["container"], text, app_id)
             self.assertIn("restart: unless-stopped", text, app_id)
             self.assertNotIn("{", text, app_id)
-            if app.get("ports"):   # every port on exactly these addresses, never on all of them
-                self.assertEqual(admin_helper.bound_addresses(text), binds, app_id)
-                self.assertEqual(text.count('      - "'), len(app["ports"]) * len(binds), app_id)
-            else:
-                self.assertIn("network_mode: host", text, app_id)
+            # every port on exactly these addresses, never on all of them
+            self.assertNotIn("network_mode", text, app_id)
+            self.assertEqual(admin_helper.bound_addresses(text), binds, app_id)
+            self.assertEqual(text.count('      - "'), len(app["ports"]) * len(binds), app_id)
 
     def test_unknown_programs_are_refused(self):
         for bad in ("", "nope", "../x", "Jellyfin", "a" * 41):
             with self.assertRaises(ValueError):
                 admin_helper.app_definition(bad)
+
+
+class AppStatusTests(unittest.TestCase):
+    def status(self, docker_ps):
+        def run(command, timeout=0):
+            return docker_ps()
+        with mock.patch.object(admin_helper, "docker_binary", return_value="/usr/bin/docker"), \
+                mock.patch.object(admin_helper, "run", side_effect=run), \
+                mock.patch.object(admin_helper, "package_installed", return_value=False), \
+                mock.patch.object(admin_helper, "app_binds", return_value=["127.0.0.1"]):
+            return admin_helper.apps_status()
+
+    def test_a_stopped_docker_is_not_taken_for_missing_programs(self):
+        def stopped():
+            raise RuntimeError("Cannot connect to the Docker daemon")
+        status = self.status(stopped)
+        self.assertEqual(status["docker"], {"installed": True, "running": False})
+        self.assertTrue(status["jellyfin"]["unknown"])
+        self.assertNotIn("unknown", status["samba"])
+
+    def test_programs_of_a_running_docker(self):
+        status = self.status(lambda: mock.Mock(stdout="jellyfin\texited\n"))
+        self.assertEqual(status["docker"], {"installed": True, "running": True})
+        self.assertEqual((status["jellyfin"]["installed"], status["jellyfin"]["running"]), (True, False))
+        self.assertFalse(status["jellyfin"]["managed"], "no compose.yaml of ours here")
+        self.assertNotIn("unknown", status["syncthing"])
+
+    def test_adguard_home_set_up_on_the_host_network_stays_there(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(admin_helper, "APPS_DIR", folder):
+            app = Path(folder, "adguardhome")
+            self.assertFalse(admin_helper.on_host_network("adguardhome"))
+            (app / "conf").mkdir(parents=True)
+            (app / "compose.yaml").write_text("    network_mode: host\n", encoding="utf-8")
+            self.assertFalse(admin_helper.on_host_network("adguardhome"), "never set up: the new way")
+            (app / "conf" / "AdGuardHome.yaml").write_text("", encoding="utf-8")
+            self.assertTrue(admin_helper.on_host_network("adguardhome"))
 
 
 class AppAddressTests(unittest.TestCase):

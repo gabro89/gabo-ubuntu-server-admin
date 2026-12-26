@@ -94,6 +94,12 @@ function jobTitle(job) {
   return t(`job_${job.action.replaceAll("-", "_")}`);
 }
 
+/* the package check answers with data, everything else with text */
+function jobOutput(job) {
+  if (job.action !== "check-updates" || job.status !== "succeeded") return job.output;
+  return Array.isArray(state.packages) ? state.packages.join("\n") || t("pkg_none") : "";
+}
+
 function renderJob() {
   const job = state.job;
   if (!job || state.selfUpdating) return;
@@ -101,7 +107,7 @@ function renderJob() {
   $("#job-title").textContent = jobTitle(job);
   $("#job-badge").textContent = t(`st_${job.status}`);
   $("#job-badge").className = `badge ${job.status === "succeeded" ? "good" : job.status === "failed" ? "bad" : ""}`;
-  $("#job-output").textContent = job.output || t(job.status === "running" ? "working" : "completed");
+  $("#job-output").textContent = jobOutput(job) || t(job.status === "running" ? "working" : "completed");
 }
 
 /* ------------------------------------------------------------------ data */
@@ -165,6 +171,7 @@ async function loadJob() {
       state.packages = "unreadable";
     }
     renderPackages();
+    renderJob();
   }
   if (justFinished) await jobFinished(job);   // not for a task that was already over when the page was opened
 }
@@ -184,6 +191,9 @@ function jobLost() {
 async function jobFinished(job) {
   const action = job.action;
   if (job.status === "failed") notify(t("task_failed"), true);
+  if (action === "container" && job.args[0] === "update" && job.status === "succeeded") {
+    notify(t(job.output.trim().endsWith("There is no newer image.") ? "ct_no_newer" : "ct_updated", job.args[1]));
+  }
   if (action === "upgrade" && job.status === "succeeded") {
     notify(t("task_done_reload"));
     window.setTimeout(() => window.location.reload(), 2500);
@@ -203,7 +213,7 @@ async function jobFinished(job) {
   if (packagesChanged || ["service", "container", "app-rebind"].includes(action)) loads.push(loadPorts(), loadContainers());
   if (packagesChanged || ["service", "timer"].includes(action)) loads.push(loadTimers());
   if (packagesChanged) loads.push(refreshStatus());   // "restart recommended"
-  if (action.startsWith("app-")) loads.push(loadApps());
+  if (action.startsWith("app-") || (state.apps && (packagesChanged || ["service", "container"].includes(action)))) loads.push(loadApps());
   if (action === "auto-updates" || action === "upgrade") loads.push(loadAutoUpdates());
   if (action === "wol") loads.push(loadPower());
   await Promise.all(loads);

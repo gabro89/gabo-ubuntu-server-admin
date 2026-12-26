@@ -14,6 +14,15 @@ function containerState(item) {
   return ["neutral", t("ct_stopped")];
 }
 
+/* shown instead of the containers, and above the programs that run in them */
+function dockerStopped() {
+  const box = document.createElement("div");
+  box.className = "alert";
+  box.innerHTML = `<span>⚠ ${escapeHtml(t("ct_not_running"))}</span>`;
+  box.append(actionButton(t("ct_start_docker"), "primary", () => startJob("/api/service", { action: "start", unit: "docker.service" })));
+  return box;
+}
+
 function renderContainers() {
   const card = $("#containers-card");
   const answer = state.containers;
@@ -34,7 +43,7 @@ function renderContainers() {
     return;
   }
   if (!answer.running) {
-    target.innerHTML = `<p class="error">${escapeHtml(t("ct_not_running"))}</p>`;
+    target.replaceChildren(dockerStopped());
     return;
   }
   const list = answer.containers || [];

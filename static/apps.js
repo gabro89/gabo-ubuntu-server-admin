@@ -4,11 +4,13 @@
 const appText = (app) => app[LANG] || app.en;
 const appById = (id) => APP_CATALOG.find((app) => app.id === id);
 
-/* the address of a program's web page, once it runs */
+/* the address of a program's web page, once it runs. AdGuard Home's port depends on its setup, so there the one that
+   answers counts: on the host network (installed before 0.18) by the process, otherwise by its published ports. */
 function appUrl(app, status) {
   if (!app.web || !status || !status.running) return "";
   if (app.web.process && Array.isArray(state.ports)) {
-    const port = state.ports.find((entry) => entry.process === app.web.process && entry.web);
+    const port = state.ports.find((entry) => entry.web && (entry.process === app.web.process
+      || (entry.process === "docker-proxy" && [app.web.port, app.web.otherPort].includes(entry.port))));
     if (port) return portUrl(port);
   }
   return `http://${window.location.hostname}:${app.web.port}/`;
@@ -27,7 +29,8 @@ function renderApps() {
   const grid = document.createElement("div");
   grid.className = "app-grid";
   grid.append(...APP_CATEGORIES.flatMap((category) => APP_CATALOG.filter((app) => app.category === category)).map(appCard));
-  target.replaceChildren(grid);
+  const docker = state.apps.docker || {};
+  target.replaceChildren(...(docker.installed && !docker.running ? [dockerStopped()] : []), grid);
 }
 
 function appFacts(app, status) {
@@ -54,7 +57,7 @@ function appCard(app) {
   card.className = "app-card";
   const stateBadge = status.installed
     ? `<span class="badge ${status.running ? "good" : "warn"}">${escapeHtml(t(status.running ? "app_running" : "app_stopped"))}</span>`
-    : "";
+    : status.unknown ? `<span class="badge neutral">${escapeHtml(t("app_unknown"))}</span>` : "";
   const facts = appFacts(app, status);
   card.innerHTML = `<div class="app-head"><span class="app-icon" aria-hidden="true">${app.icon}</span>
       <div><h4>${escapeHtml(text.name)}</h4>
@@ -66,7 +69,9 @@ function appCard(app) {
     ${facts.length ? `<dl class="facts">${facts.map(([label, value]) => `<dt>${escapeHtml(label)}</dt><dd><code>${escapeHtml(value)}</code></dd>`).join("")}</dl>` : ""}`;
   const actions = document.createElement("div");
   actions.className = "app-actions";
-  if (!status.installed) {
+  if (status.unknown) {
+    // Docker is stopped: whether the program is installed shows once it runs
+  } else if (!status.installed) {
     actions.append(actionButton(t("app_install"), "primary", () => installApp(app)));
   } else {
     const url = appUrl(app, status);
@@ -85,6 +90,14 @@ function appCard(app) {
         actions.append(actionButton(t("ts_https_enable"), "primary", () => tailscaleHttps(true)));
       }
     }
+    if (!status.running) {
+      actions.append(actionButton(t("act_start"), "primary",
+        () => (app.kind === "docker" ? runContainerAction("start", app.id) : runServiceAction("start", status.service))));
+    }
+    // a package shows the button when there is a newer one; for an image that turns out only when it is asked for
+    const service = app.kind === "apt" && (state.services || []).find((item) => item.package === app.id && item.newVersion);
+    if (service) actions.append(actionButton(t("act_update_to", service.newVersion), "good-button", () => upgradePackage(service)));
+    if (status.managed) actions.append(actionButton(t("act_update"), "secondary", () => updateContainer({ name: app.id })));
     if (status.rebind) actions.append(actionButton(t("app_rebind"), "primary", () => rebindApp(app)));
     actions.append(actionButton(t("app_remove"), "danger-outline", () => removeApp(app)));
   }

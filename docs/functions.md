@@ -1,0 +1,65 @@
+# What each function does
+
+What every button runs on the server, what stays afterwards, and its limits. Everything that needs root goes through
+`admin_helper.py`, which accepts only these operations. One task runs at a time; its output shows in the task panel.
+
+"CI" says whether the test on real Ubuntu 22.04 and 24.04 servers (`.github/workflows/test.yml`) covers it.
+
+## Overview
+
+| Function | What it does | Good to know | CI |
+|---|---|---|---|
+| System status | reads `/proc`, `/sys` and the disks, every 10 seconds while the page is open | a network drive that does not answer is left out | yes |
+| Check for updates (Ubuntu) | `apt-get update`, then a simulated upgrade | the list shows what *Install updates* would install, new kernels too | no |
+| Install updates | `apt-get --with-new-pkgs upgrade`, changed settings files are kept | not a release upgrade (22.04 → 24.04); it says when a restart is needed | no |
+| Automatic security updates | sets `/etc/apt/apt.conf.d/20auto-upgrades` and the `apt-daily` timers | installs `unattended-upgrades` if missing; does not cover Docker programs | yes |
+| Application update | installs the newest signed release of this panel | a failed update goes back to the previous version | yes |
+| Wake-on-LAN | `ethtool … wol g`, and a small service that repeats it at boot | one network card; the BIOS must allow it too | partly |
+| Restart, Shut down | `systemctl reboot` / `poweroff`, with a wake time first `rtcwake` | the wake alarm depends on the motherboard | no |
+
+## Services and timers
+
+| Function | What it does | Good to know | CI |
+|---|---|---|---|
+| Start, Stop, Restart | `systemctl start` / `stop` / `restart` | a stopped service starts again at boot if it is enabled | yes |
+| Enable, Disable (in the details) | `systemctl enable --now` / `disable --now` | also starts or stops it now; not shown where systemd does not allow it | no |
+| Update | refreshes the package lists, then upgrades this one package | shown when the package lists know a newer version | yes |
+| Uninstall (in the details) | shows what apt would remove, then `apt-get remove` | refused if a part of the base system would go too; settings stay | yes |
+| Log | the last 200 lines of the journal | | yes |
+| Timers: Run now, Enable, Disable | starts the timer's service; `systemctl enable --now` / `disable --now` | | yes |
+
+## Containers and ports
+
+| Function | What it does | Good to know | CI |
+|---|---|---|---|
+| Start, Stop, Restart, Log | the same `docker` commands | | yes |
+| Update | `docker compose pull` and `up -d` for that service | only for Compose containers whose compose file is on the server; the last line says whether there was a newer image; the old image stays on the disk (`docker image prune` removes it) | yes |
+| Delete | `docker rm -f` | the image and the volumes stay | yes |
+| Ports | `ss -ltnp`, and a short request to see which ones are web pages | TCP only | yes |
+
+## Recommended programs
+
+| Program | Installed as | Data | Page | After installing |
+|---|---|---|---|---|
+| Jellyfin | Docker | `/srv/gabo-apps/jellyfin`, films in `/srv/media` | 8096 | create the admin user, choose `/media` |
+| Syncthing | Docker | `/srv/gabo-apps/syncthing` | 8384 | set a user name and password |
+| Uptime Kuma | Docker (version 1) | `/srv/gabo-apps/uptime-kuma` | 3001 | create the admin user |
+| Vaultwarden | Docker | `/srv/gabo-apps/vaultwarden` | 8222 | the Bitwarden apps need HTTPS (see its card) |
+| AdGuard Home | Docker | `/srv/gabo-apps/adguardhome` | 3000 (8053 if 80 was left in its setup) | finish the setup, then set the server as DNS server in the router |
+| Samba share | Ubuntu package | `/srv/share` | – | open `\\server\share` with the server's user name |
+| Fail2ban | Ubuntu package | – | – | nothing, SSH is protected at once |
+| Tailscale | Tailscale's package | – | – | sign in from its card; it can also give this panel HTTPS |
+
+| Function | What it does | Good to know | CI |
+|---|---|---|---|
+| Install | the Ubuntu package, or a `compose.yaml` in the program's folder and `docker compose up -d` | installs Docker if it is missing; an edited older compose file is kept as `.bak-<time>` | 5 of 8 programs |
+| Update | Docker: as for containers; package: as for services | for Docker programs nothing tells in advance that there is a newer version | Docker |
+| Start | starts the stopped container or service | | no |
+| Home network only | moves the program's ports to the server's current addresses | shown when the server's address changed, or for programs installed before 0.16 | yes |
+| Uninstall | `docker compose down` or `apt-get remove` | data and settings stay; delete the folder by hand if you do not need them | yes |
+
+## Known limits
+
+- Docker installed as a snap cannot read `/srv/gabo-apps`, so the Docker programs need Docker from Ubuntu's or Docker's packages.
+- Backups are not part of the panel: copy `/srv/gabo-apps`, `/srv/share` and `/etc/gabo-server-admin.env` yourself.
+- If the power fails during an application update, run `sudo gabo-server-admin update --force` on the server.

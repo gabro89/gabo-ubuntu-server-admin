@@ -258,7 +258,7 @@ function serviceDetails(service) {
   const actions = document.createElement("div");
   actions.className = "svc-details-actions";
   if (service.newVersion) actions.append(actionButton(t("act_update_to", service.newVersion), "good-button", () => upgradePackage(service)));
-  if (!service.protected) {   // rarely used, so not in the row
+  if (!service.protected && canSwitchBoot(service)) {   // rarely used, so not in the row
     const boot = service.enabled ? "disable" : "enable";
     actions.append(actionButton(t(`act_${boot}`), "secondary", () => runServiceAction(boot, service.unit)));
   }
@@ -266,6 +266,9 @@ function serviceDetails(service) {
   if (actions.childElementCount) panel.append(actions);
   return panel;
 }
+
+/* systemd refuses to enable or disable the others: they are started by another unit or generated */
+const canSwitchBoot = (service) => ["enabled", "enabled-runtime", "disabled", "indirect"].includes(service.enablement);
 
 const openUnits = new Set();   // rows with their details open, kept when the list is drawn again
 
@@ -316,7 +319,8 @@ function serviceRows(service) {
   }
 
   const boot = document.createElement("td");
-  boot.innerHTML = `<span class="badge ${service.enabled ? "good" : "neutral"}">${escapeHtml(t(service.enabled ? "enabled" : "disabled"))}</span>`;
+  boot.innerHTML = `<span class="badge ${service.enabled ? "good" : "neutral"}">${
+    escapeHtml(t(service.enabled ? "enabled" : service.enablement === "static" ? "boot_static" : "disabled"))}</span>`;
   const active = document.createElement("td");
   const failed = service.active === "failed";
   const stateClass = service.active === "active" ? "good" : failed ? "bad" : "neutral";
@@ -378,6 +382,7 @@ async function loadServices() {
 }
 
 async function runServiceAction(action, unit) {
-  if (action !== "start" && !await askConfirm(t("confirm_service", t(`act_${action}`), unit), "", t(`act_${action}`))) return;
+  const note = { enable: t("svc_enable_note"), disable: t("svc_disable_note") }[action] || "";
+  if (action !== "start" && !await askConfirm(t("confirm_service", t(`act_${action}`), unit), note, t(`act_${action}`))) return;
   await startJob("/api/service", { action, unit });
 }

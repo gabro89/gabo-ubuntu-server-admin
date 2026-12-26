@@ -53,6 +53,7 @@ UPD_PATH_UNIT = Path("/etc/systemd/system/gabo-server-admin-update.path")
 CSP = "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
 SESSION_SECONDS = 8 * 60 * 60
 MAX_BODY = 16 * 1024
+MAX_CONNECTIONS = 40   # at once from one address; a browser opens about 6
 UPDATE_EVERY = 24 * 60 * 60
 # the page's scripts, in the order index.html loads them (app.js last: it starts the page)
 SCRIPTS = ("i18n", "catalog", "core", "services", "timers", "overview", "ports", "containers", "apps", "logs", "app")
@@ -374,6 +375,46 @@ def host_allowed(header, peer, machine, allowed=ALLOWED_HOSTS):
     return (name == "localhost" or name in allowed or name == machine.lower()
             or name in {short + suffix for suffix in LOCAL_SUFFIXES}
             or bool(re.fullmatch(re.escape(short) + r"\.[a-z0-9-]+\.ts\.net", name)))
+
+
+class Server(http.server.ThreadingHTTPServer):
+    """One thread per connection, but at most MAX_CONNECTIONS from one address: half-sent requests must not pile up."""
+    allow_reuse_address = True
+    daemon_threads = True
+    request_queue_size = 64   # the default 5 is less than one page load opens at once
+
+    def __init__(self, *args):
+        self.open_connections = {}
+        self.connections_lock = threading.Lock()
+        super().__init__(*args)
+
+    def process_request(self, request, client_address):
+        ip = client_address[0]
+        with self.connections_lock:
+            count = self.open_connections.get(ip, 0)
+            allowed = count < MAX_CONNECTIONS or is_loopback(ip)   # a proxy on this server brings everyone from 127.0.0.1
+            if allowed:
+                self.open_connections[ip] = count + 1
+        if not allowed:
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except Exception:   # no thread could be started, so nothing else counts it down
+            self.connection_closed(ip)
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.connection_closed(client_address[0])
+
+    def connection_closed(self, ip):
+        with self.connections_lock:
+            self.open_connections[ip] -= 1
+            if not self.open_connections[ip]:
+                del self.open_connections[ip]
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -752,12 +793,9 @@ def main():
     if not 1 <= PORT <= 65535:
         raise SystemExit("GSA_PORT must be between 1 and 65535.")
     sessions_load()
-    http.server.ThreadingHTTPServer.allow_reuse_address = True
-    http.server.ThreadingHTTPServer.request_queue_size = 64   # the default 5 is less than one page load opens at once
     if ":" in HOST:   # --host :: or another IPv6 address
-        http.server.ThreadingHTTPServer.address_family = socket.AF_INET6
-    server = http.server.ThreadingHTTPServer((HOST, PORT), Handler)
-    server.daemon_threads = True
+        Server.address_family = socket.AF_INET6
+    server = Server((HOST, PORT), Handler)
     print("Gabo Ubuntu Server Admin {} listening on {}:{}".format(VERSION, HOST, PORT), flush=True)
     try:
         server.serve_forever()

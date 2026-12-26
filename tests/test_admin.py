@@ -1,5 +1,6 @@
-import http.server
+import http.client
 import json
+import socket
 import subprocess
 import sys
 import tempfile
@@ -204,7 +205,7 @@ class AuthenticationApiTests(unittest.TestCase):
         cls.state_patch.start()
         with server.SESSIONS_LOCK:
             server.SESSIONS.clear()
-        cls.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        cls.httpd = server.Server(("127.0.0.1", 0), server.Handler)
         cls.thread = threading.Thread(target=cls.httpd.serve_forever, daemon=True)
         cls.thread.start()
         cls.base_url = "http://127.0.0.1:{}".format(cls.httpd.server_port)
@@ -270,6 +271,23 @@ class AuthenticationApiTests(unittest.TestCase):
 
     def test_a_half_sent_request_does_not_hold_the_server(self):
         self.assertTrue(0 < server.Handler.timeout <= 60)
+
+    def test_one_address_cannot_open_any_number_of_connections(self):
+        address = self.httpd.server_address
+        with mock.patch.object(server, "MAX_CONNECTIONS", 3), mock.patch.object(server, "is_loopback", return_value=False):
+            half_sent = [socket.create_connection(address, timeout=5) for _ in range(3)]
+            for connection in half_sent:
+                connection.sendall(b"GET / HTTP/1.1\r\n")
+            with self.assertRaises((OSError, http.client.HTTPException)):
+                urllib.request.urlopen(self.base_url + "/", timeout=5).close()
+            for connection in half_sent:
+                connection.close()
+            for _ in range(100):   # the closed ones free their places
+                if not self.httpd.open_connections:
+                    break
+                time.sleep(0.05)
+            with urllib.request.urlopen(self.base_url + "/", timeout=5) as response:
+                self.assertEqual(response.status, 200)
 
     def test_wrong_passwords_are_limited_and_the_right_one_clears_the_count(self):
         with server.LOGIN_LOCK:

@@ -50,6 +50,16 @@ class AptLockTests(unittest.TestCase):
         self.assertEqual(call.call_args_list[1].args[0], ["/usr/bin/systemctl", "restart", "cron.service"])
 
 
+class PackageUpgradeTests(unittest.TestCase):
+    def test_the_lists_are_refreshed_before_one_package_is_upgraded(self):
+        with mock.patch.object(admin_helper, "installed_package", side_effect=lambda name: name), \
+                mock.patch.object(admin_helper, "run", return_value=mock.Mock(stdout="done")) as run:
+            self.assertEqual(admin_helper.upgrade_package("nginx"), "done")
+        commands = [call.args[0] for call in run.call_args_list]
+        self.assertEqual(commands[0][1:], ["update"])
+        self.assertEqual(commands[1][-3:], ["--only-upgrade", "-y", "nginx"])
+
+
 class SharePasswordTests(unittest.TestCase):
     def test_line_breaks_and_control_characters_are_refused(self):
         for bad in ("long enough\npassword", "tab\tin the middle", "x" * 129):
